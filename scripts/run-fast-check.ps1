@@ -59,17 +59,21 @@ try {
         Write-Host "Skipping workload-runner tests; $RunnerTestProject is not present."
     }
 
-    Invoke-Native python -m py_compile tpch-generator\generate-duckdb-tpch.py tpch-generator\tpch_parameterized_workload.py tpch-generator\real_world_workload.py tpch-generator\job_imdb_workload.py
+    Invoke-Native python -m py_compile tpch-generator\generate-duckdb-tpch.py tpch-generator\tpch_parameterized_workload.py tpch-generator\real_world_workload.py tpch-generator\job_imdb_workload.py tpch-generator\drift_workload.py
 
     $PowerShellScripts = @(
         "scripts\run-fast-check.ps1",
         "scripts\run-main-run.ps1",
+        "scripts\run-drift-experiment.ps1",
+        "scripts\run-budget2-experiment.ps1",
+        "scripts\run-forgone-sample.ps1",
         "scripts\lib\ExperimentRun.psm1",
         "scripts\lib\analyze-results.ps1",
         "scripts\lib\export-monitoring-window.ps1",
         "scripts\lib\monitoring-functions.ps1",
         "scripts\lib\prepare-job-imdb-resources.ps1",
         "scripts\lib\prepare-job-imdb-workload.ps1",
+        "scripts\lib\run-drift-evaluation.ps1",
         "scripts\lib\run-job-imdb-evaluation.ps1",
         "scripts\lib\run-real-world-evaluation.ps1",
         "scripts\lib\run-tpch-evaluation.ps1"

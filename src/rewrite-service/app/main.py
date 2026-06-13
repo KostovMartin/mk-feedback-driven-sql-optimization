@@ -7,6 +7,7 @@ from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from app.api.models import (
+    BuildCandidateRequest,
     CandidateResponse,
     EquivalenceRequest,
     EquivalenceResponse,
@@ -22,7 +23,7 @@ from app.config import settings
 from app.llm.client import OllamaModelClient
 from app.llm.generator import apply_llm_candidates
 from app.parser.sql_parser import parse_and_analyze
-from app.rules.engine import apply_rule_candidates
+from app.rules.engine import apply_rule_candidates, build_candidate_response
 from app.validation.equivalence import validate_equivalence
 
 app = FastAPI(title="SQL Rewrite Service", version="0.1.0")
@@ -105,6 +106,19 @@ def generate_candidates(request: GenerateCandidatesRequest) -> GenerateCandidate
             total_ms=total_ms,
         ),
     )
+
+
+@app.post("/build-candidate", response_model=CandidateResponse)
+def build_candidate_endpoint(request: BuildCandidateRequest) -> CandidateResponse:
+    REQUESTS.labels("build-candidate").inc()
+    with LATENCY.labels("build-candidate").time():
+        return build_candidate_response(
+            request.original_sql,
+            request.candidate_sql,
+            source_type=request.source_type,
+            source_detail=request.source_detail,
+            applied_rules=request.applied_rules,
+        )
 
 
 @app.post("/validate-equivalence", response_model=EquivalenceResponse)

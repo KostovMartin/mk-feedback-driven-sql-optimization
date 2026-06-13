@@ -126,7 +126,8 @@ internal sealed partial class ControlledWorkloadRunner
 
     private static void ValidateBenchmarkPhase(string benchmarkPhase)
     {
-        if (benchmarkPhase is "search" or "held_out" or "baseline_calibration" or "overhead")
+        if (benchmarkPhase is "search" or "held_out" or "baseline_calibration" or "overhead"
+            or "monitoring_routed" or "monitoring_remeasure" or "post_restoration")
         {
             return;
         }

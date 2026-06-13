@@ -175,7 +175,15 @@ function New-RawRunDataBundle {
         "controlled_pair_summary.csv",
         "controlled_template_summary.csv",
         "controlled_hypothesis_summary.md",
-        "job-imdb-resource-manifest.json"
+        "job-imdb-resource-manifest.json",
+        "monitoring_state.csv",
+        "remeasurement_batches.csv",
+        "monitoring_events.csv",
+        "drift-pilot-report.md",
+        "budget2-subset-derivation.json",
+        "forgone-sample-derivation.json",
+        "recorded-candidates.json",
+        "forgone_sample_summary.md"
     )
 
     $missingRequiredFiles = @()

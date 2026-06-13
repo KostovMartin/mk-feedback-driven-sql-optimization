@@ -29,6 +29,10 @@ from real_world_workload import (
     real_world_artifact_paths,
     write_real_world_workload,
 )
+from drift_workload import (
+    drift_artifact_paths,
+    write_drift_workload,
+)
 
 TABLES = (
     "region",
@@ -176,6 +180,7 @@ def artifacts_complete(scale_root: Path) -> bool:
         scale_root / RULE_MANIFEST,
         scale_root / LLM_MANIFEST,
         *real_world_artifact_paths(scale_root),
+        *drift_artifact_paths(scale_root),
         scale_root / "DUCKDB_TPCH_METADATA.json",
         scale_root / "SHA256SUMS",
     ]
@@ -250,6 +255,7 @@ def write_workload_artifacts(
     )
     write_parameterized_workload(scale_root, scale_factor=scale_factor)
     write_real_world_workload(scale_root, scale_factor=scale_factor)
+    write_drift_workload(scale_root, scale_factor=scale_factor)
     write_manifest(scale_root=scale_root, scale_factor=scale_factor)
     write_llm_manifest(scale_root=scale_root, scale_factor=scale_factor)
     write_metadata(scale_root=scale_root, scale_factor=scale_factor)
@@ -385,6 +391,7 @@ def write_checksums(*, scale_root: Path) -> None:
         *sorted((scale_root / "parameters").glob("*.json")),
         *parameterized_artifact_paths(scale_root),
         *real_world_artifact_paths(scale_root),
+        *drift_artifact_paths(scale_root),
         scale_root / ARTIFACT_MANIFEST,
         scale_root / LLM_ARTIFACT_MANIFEST,
         scale_root / "DUCKDB_TPCH_METADATA.json",

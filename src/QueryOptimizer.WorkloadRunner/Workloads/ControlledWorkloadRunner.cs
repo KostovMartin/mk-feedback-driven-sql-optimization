@@ -33,6 +33,12 @@ internal sealed partial class ControlledWorkloadRunner
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        if (!string.Equals(_options.RunnerMode, "controlled", StringComparison.OrdinalIgnoreCase))
+        {
+            await RunNonControlledModeAsync(cancellationToken);
+            return;
+        }
+
         var workloadItems = await LoadWorkloadItemsAsync(cancellationToken);
 
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
@@ -169,12 +175,13 @@ internal sealed partial class ControlledWorkloadRunner
             }
 
             stage = "candidate_generation";
-            generation = await GenerateCandidatesAsync(
-                invocationId.Value,
-                templateFingerprint,
-                normalizedSql,
-                schemaContext,
-                cancellationToken);
+            generation = await TryBuildSeededGenerationAsync(normalizedSql, workloadItem, cancellationToken)
+                ?? await GenerateCandidatesAsync(
+                    invocationId.Value,
+                    templateFingerprint,
+                    normalizedSql,
+                    schemaContext,
+                    cancellationToken);
             await CompleteInvocationAsync(metadataConnection, invocationId.Value, generation, cancellationToken);
 
             stage = "candidate_selection";
@@ -341,10 +348,12 @@ internal sealed partial class ControlledWorkloadRunner
                         details: new
                         {
                             promotion = promotionEvaluation,
-                            background_optimizer = backgroundResult.Summary
+                            background_optimizer = backgroundResult.Summary,
+                            budgeted_measurement = backgroundResult.BudgetedSummary
                         });
             }
 
+            ModeGuards.EnsurePromotionAllowed(_options.RunnerMode);
             await PromoteCandidateAsync(metadataConnection, templateFingerprint, candidateId.Value, promotionEvaluation, cancellationToken);
             Console.WriteLine(
                 FormattableString.Invariant(
@@ -374,7 +383,8 @@ internal sealed partial class ControlledWorkloadRunner
                     details: new
                     {
                         promotion = promotionEvaluation,
-                        background_optimizer = backgroundResult.Summary
+                        background_optimizer = backgroundResult.Summary,
+                        budgeted_measurement = backgroundResult.BudgetedSummary
                     });
             }
 
@@ -402,7 +412,8 @@ internal sealed partial class ControlledWorkloadRunner
                     details: new
                     {
                         promotion = promotionEvaluation,
-                        background_optimizer = backgroundResult.Summary
+                        background_optimizer = backgroundResult.Summary,
+                        budgeted_measurement = backgroundResult.BudgetedSummary
                     });
             }
 
@@ -453,7 +464,8 @@ internal sealed partial class ControlledWorkloadRunner
                 details: new
                 {
                     promotion = promotionEvaluation,
-                    background_optimizer = backgroundResult.Summary
+                    background_optimizer = backgroundResult.Summary,
+                    budgeted_measurement = backgroundResult.BudgetedSummary
                 });
         }
         catch (Exception ex)

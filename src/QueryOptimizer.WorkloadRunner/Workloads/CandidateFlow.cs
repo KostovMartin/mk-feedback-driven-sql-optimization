@@ -130,6 +130,78 @@ internal sealed partial class ControlledWorkloadRunner
         return searchParameterSets.Take(options.ValidationParameterSetLimit).ToArray();
     }
 
+    private List<SeededCandidateEntry>? _seededCandidates;
+
+    private IReadOnlyList<SeededCandidateEntry> LoadSeededCandidates()
+    {
+        if (_seededCandidates is not null)
+        {
+            return _seededCandidates;
+        }
+
+        if (string.IsNullOrWhiteSpace(_options.SeededCandidatesFile))
+        {
+            _seededCandidates = [];
+            return _seededCandidates;
+        }
+
+        using var stream = File.OpenRead(_options.SeededCandidatesFile);
+        _seededCandidates = JsonSerializer.Deserialize<List<SeededCandidateEntry>>(stream, JsonOptions)
+            ?? throw new InvalidOperationException($"No seeded candidates found in {_options.SeededCandidatesFile}.");
+        return _seededCandidates;
+    }
+
+    // When a seed file supplies candidates for this query, wrap them as structurally
+    // validated candidates via the rewrite service and return them in place of generated
+    // candidates. Returns null when no seeded candidate matches, so the caller falls back
+    // to rule/LLM generation. Equivalence validation, benchmarking, and promotion downstream
+    // are unchanged: seeded candidates earn activation on real measured evidence.
+    private async Task<GenerateCandidatesResponse?> TryBuildSeededGenerationAsync(
+        string normalizedSql,
+        WorkloadItem workloadItem,
+        CancellationToken cancellationToken)
+    {
+        var matches = LoadSeededCandidates()
+            .Where(entry => string.Equals(entry.QueryFile, workloadItem.QueryFile, StringComparison.Ordinal))
+            .ToArray();
+        if (matches.Length == 0)
+        {
+            return null;
+        }
+
+        var candidates = new List<CandidateDto>();
+        foreach (var entry in matches)
+        {
+            var candidate = await PostJsonAsync<CandidateDto>(
+                "build-candidate",
+                new
+                {
+                    original_sql = normalizedSql,
+                    candidate_sql = entry.CandidateSql,
+                    source_type = string.IsNullOrWhiteSpace(entry.SourceType) ? "seeded" : entry.SourceType,
+                    source_detail = string.IsNullOrWhiteSpace(entry.SourceDetail) ? "seeded:candidate" : entry.SourceDetail,
+                    applied_rules = Array.Empty<string>()
+                },
+                cancellationToken);
+            candidates.Add(candidate);
+        }
+
+        Console.WriteLine($"Seeded generation supplied {candidates.Count} candidate(s) for {workloadItem.WorkloadLabel}.");
+        return new GenerateCandidatesResponse
+        {
+            ModelRuntime = new ModelRuntimeDto { LlmEnabled = false },
+            Candidates = candidates,
+            Rejected = [],
+            Stats = new GenerationStats
+            {
+                RuleCandidatesRaw = candidates.Count,
+                AfterDedup = candidates.Count,
+                AfterStructuralValidation = candidates.Count,
+                Returned = candidates.Count
+            }
+        };
+    }
+
     private async Task<GenerateCandidatesResponse> GenerateCandidatesAsync(
         Guid invocationId,
         string templateFingerprint,
@@ -277,6 +349,18 @@ internal sealed partial class ControlledWorkloadRunner
         WorkloadItem workloadItem,
         CancellationToken cancellationToken)
     {
+        if (_options.MeasurementBudgetPerTemplate > 1)
+        {
+            return await RunBudgetedMeasurementAsync(
+                metadataConnection,
+                targetConnection,
+                templateFingerprint,
+                baselineSql,
+                searchParameterSets,
+                workloadItem,
+                cancellationToken);
+        }
+
         var options = CreateBanditOptions(_options);
         var policy = new BanditPolicy(new Random(_options.BanditRandomSeed));
         var rounds = Math.Max(1, _options.BackgroundOptimizerRounds);
@@ -376,6 +460,109 @@ internal sealed partial class ControlledWorkloadRunner
                 lastSelection.Score,
                 candidatePoolSize,
                 evaluationPairs.Count));
+    }
+
+    private async Task<BackgroundOptimizerResult> RunBudgetedMeasurementAsync(
+        NpgsqlConnection metadataConnection,
+        NpgsqlConnection targetConnection,
+        string templateFingerprint,
+        string baselineSql,
+        IReadOnlyList<ParameterSet> searchParameterSets,
+        WorkloadItem workloadItem,
+        CancellationToken cancellationToken)
+    {
+        var options = CreateBanditOptions(_options);
+        var benchmarkParameterSets = searchParameterSets
+            .Take(Math.Max(1, _options.BackgroundOptimizerParameterLimit))
+            .ToArray();
+        if (benchmarkParameterSets.Length == 0)
+        {
+            throw new InvalidOperationException("Budgeted measurement requires at least one search parameter set.");
+        }
+
+        await EnsureBanditStateRowsAsync(metadataConnection, templateFingerprint, _options.BanditStrategy, cancellationToken);
+        var arms = await LoadBanditArmsAsync(metadataConnection, templateFingerprint, cancellationToken);
+        if (arms.Count == 0)
+        {
+            throw new InvalidOperationException($"Template {templateFingerprint} has no validated candidates to benchmark.");
+        }
+
+        // Admission order mirrors the recorded budget-1 allocation for comparability:
+        // rule candidates before LLM candidates, then creation order.
+        var admissionOrdered = arms
+            .OrderBy(arm => arm.SourceDetail.StartsWith("rule:", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(arm => arm.CreatedAt)
+            .ThenBy(arm => arm.CandidateId.ToString(), StringComparer.Ordinal)
+            .Take(_options.MeasurementBudgetPerTemplate)
+            .ToArray();
+
+        var outcomes = new List<BudgetedCandidateOutcome>();
+        var measured = new List<(BanditArm Arm, Guid CandidateId, IReadOnlyList<BenchmarkPair> EvaluationPairs, PromotionEvaluation Evaluation, IReadOnlyList<BenchmarkPair> LatestPairs)>();
+
+        for (var index = 0; index < admissionOrdered.Length; index++)
+        {
+            var arm = admissionOrdered[index];
+            var candidateGuid = Guid.Parse(arm.CandidateId.ToString());
+            Console.WriteLine(FormattableString.Invariant(
+                $"Budgeted measurement slot {index + 1}/{admissionOrdered.Length}: candidate {candidateGuid} ({arm.SourceDetail})."));
+
+            var latestPairs = await RunPairedBenchmarksAsync(
+                metadataConnection,
+                targetConnection,
+                templateFingerprint,
+                candidateGuid,
+                arm.SourceDetail,
+                baselineSql,
+                arm.SqlText,
+                benchmarkParameterSets,
+                benchmarkPhase: "search",
+                workloadItem,
+                parameterFile: workloadItem.ParameterFile,
+                cancellationToken);
+            await UpdateBanditStateAsync(metadataConnection, arm, latestPairs, options, cancellationToken);
+
+            var evaluationPairs = await LoadSearchBenchmarkPairsAsync(
+                metadataConnection,
+                templateFingerprint,
+                candidateGuid,
+                cancellationToken);
+            var evaluation = PromotionEvaluator.Evaluate(evaluationPairs, _options);
+            outcomes.Add(new BudgetedCandidateOutcome(candidateGuid, arm.SourceDetail, index, evaluation));
+            measured.Add((arm, candidateGuid, evaluationPairs, evaluation, latestPairs));
+        }
+
+        var argmax = BudgetedSelection.SelectArgmax(outcomes);
+        var ruleFirst = BudgetedSelection.RuleFirstWouldSelect(outcomes);
+        var budgetedSummary = new BudgetedMeasurementSummary(
+            outcomes,
+            argmax?.CandidateId,
+            ruleFirst?.CandidateId,
+            argmax is not null && ruleFirst is not null && argmax.CandidateId == ruleFirst.CandidateId);
+
+        var selected = argmax is not null
+            ? measured.Single(entry => entry.CandidateId == argmax.CandidateId)
+            : measured.OrderByDescending(entry => entry.Evaluation.ImprovementPct).First();
+
+        Console.WriteLine(FormattableString.Invariant(
+            $"Budgeted selection: argmax={(argmax is null ? "none-feasible" : argmax.CandidateId.ToString())}, rule_first={(ruleFirst is null ? "none" : ruleFirst.CandidateId.ToString())}, measured={outcomes.Count}."));
+
+        return new BackgroundOptimizerResult(
+            selected.CandidateId,
+            selected.Arm.SqlText,
+            selected.Arm.SourceDetail,
+            selected.LatestPairs,
+            selected.EvaluationPairs,
+            selected.Evaluation,
+            new BackgroundOptimizerSummary(
+                "budgeted_argmax",
+                admissionOrdered.Length,
+                admissionOrdered.Length,
+                selected.CandidateId,
+                argmax is not null ? "argmax_measured_improvement" : "no_feasible_candidate",
+                selected.Evaluation.ImprovementPct,
+                arms.Count,
+                selected.EvaluationPairs.Count),
+            budgetedSummary);
     }
 
     private static BanditOptions CreateBanditOptions(RunnerOptions options)

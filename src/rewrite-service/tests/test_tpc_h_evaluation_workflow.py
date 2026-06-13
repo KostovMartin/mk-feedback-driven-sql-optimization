@@ -662,7 +662,13 @@ def test_real_world_evaluation_runner_uses_generated_real_world_corpus() -> None
 def test_root_public_powershell_surface_is_simplified() -> None:
     root_scripts = sorted(path.name for path in (REPO_ROOT / "scripts").glob("*.ps1"))
 
-    assert root_scripts == ["run-fast-check.ps1", "run-main-run.ps1"]
+    assert root_scripts == [
+        "run-budget2-experiment.ps1",
+        "run-drift-experiment.ps1",
+        "run-fast-check.ps1",
+        "run-forgone-sample.ps1",
+        "run-main-run.ps1",
+    ]
 
 
 def test_fast_check_syntax_checks_public_surface_and_private_helpers() -> None:
@@ -671,7 +677,11 @@ def test_fast_check_syntax_checks_public_surface_and_private_helpers() -> None:
     expected_paths = {
         "scripts\\run-fast-check.ps1",
         "scripts\\run-main-run.ps1",
+        "scripts\\run-drift-experiment.ps1",
+        "scripts\\run-budget2-experiment.ps1",
+        "scripts\\run-forgone-sample.ps1",
         "scripts\\lib\\ExperimentRun.psm1",
+        "scripts\\lib\\run-drift-evaluation.ps1",
         "scripts\\lib\\analyze-results.ps1",
         "scripts\\lib\\export-monitoring-window.ps1",
         "scripts\\lib\\monitoring-functions.ps1",

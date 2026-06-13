@@ -349,6 +349,177 @@ function Get-BootstrapMedianImprovementInterval {
     }
 }
 
+function Test-PgBool {
+    # PostgreSQL \copy CSV renders booleans as 't'/'f' (not 'true'/'false'); accept both.
+    param([object] $Value)
+    $text = ([string]$Value).Trim().ToLowerInvariant()
+    return $text -eq "t" -or $text -eq "true"
+}
+
+function Get-StatisticalConfigurationLines {
+    param([int] $BootstrapIterations, [int] $Seed, [double] $Alpha, [double] $ImprovementThresholdPct)
+
+    return @(
+        "",
+        "## Statistical Analysis Configuration",
+        "",
+        "| Setting | Value |",
+        "| --- | --- |",
+        "| Bootstrap variant | percentile (resample pairs with replacement) |",
+        "| Bootstrap resamples (B) | $BootstrapIterations |",
+        "| Bootstrap seed policy | fixed seed $Seed, single shared System.Random |",
+        "| Confidence level | 95% (2.5th / 97.5th percentiles) |",
+        "| Paired test | one-sided Wilcoxon signed-rank (exact), alpha = $Alpha |",
+        "| Practical threshold (theta) | $ImprovementThresholdPct% |",
+        "| Reference | docs/statistical-analysis-configuration.md |"
+    )
+}
+
+function Get-PostActivationMonitoringLines {
+    param([string] $InputDirectory)
+
+    $statePath = Join-Path $InputDirectory "monitoring_state.csv"
+    $batchPath = Join-Path $InputDirectory "remeasurement_batches.csv"
+    $eventPath = Join-Path $InputDirectory "monitoring_events.csv"
+    if (-not (Test-Path $statePath) -or -not (Test-Path $batchPath)) {
+        return @()
+    }
+
+    $states = @(Import-Csv $statePath)
+    $batches = @(Import-Csv $batchPath)
+    $events = if (Test-Path $eventPath) { @(Import-Csv $eventPath) } else { @() }
+    if ($states.Count -eq 0) {
+        return @()
+    }
+
+    $lines = @("", "## Post-Activation Monitoring", "")
+    foreach ($state in $states) {
+        $candidateBatches = @($batches | Where-Object { $_.candidate_id -eq $state.candidate_id } | Sort-Object { [int]$_.batch_index })
+        $lines += "### Candidate $($state.candidate_id) (template $($state.template_fingerprint.Substring(0, 12))...)"
+        $lines += ""
+        $lines += "| Setting | Value |"
+        $lines += "| --- | --- |"
+        $lines += "| mu_ref (confirmed improvement at activation) | $($state.mu_ref_pct)% |"
+        $lines += "| k (allowance) | $($state.k_pct) | "
+        $lines += "| h (signal threshold) | $($state.h_pct) |"
+        $lines += "| tau (routed executions per period) | $($state.tau_executions) |"
+        $lines += "| m (re-measurement pairs per batch) | $($state.batch_pairs) |"
+        $lines += "| Final status | $($state.status) |"
+        $lines += ""
+        $lines += "| Batch | Valid pairs | Baseline median ms | Candidate median ms | Median improvement % | S_i | Signaled | Degraded |"
+        $lines += "| --- | --- | --- | --- | --- | --- | --- | --- |"
+        foreach ($batch in $candidateBatches) {
+            $lines += "| $($batch.batch_index) | $($batch.valid_pair_count) | $($batch.baseline_median_ms) | $($batch.candidate_median_ms) | $($batch.batch_median_improvement_pct) | $($batch.cusum_after) | $($batch.signaled) | $($batch.degraded) |"
+        }
+        $lines += ""
+
+        $driftEvent = $events | Where-Object { $_.candidate_id -eq $state.candidate_id -and $_.event_type -eq "drift_induced" } | Select-Object -First 1
+        $signalBatch = $candidateBatches | Where-Object { Test-PgBool $_.signaled } | Select-Object -First 1
+        if ($null -ne $driftEvent -and $null -ne $signalBatch) {
+            $driftBatch = [int]$driftEvent.batch_index
+            $detectBatch = [int]$signalBatch.batch_index
+            $delayBatches = $detectBatch - $driftBatch
+            $tau = [int]$state.tau_executions
+            $m = [int]$state.batch_pairs
+            $executionsSinceOnset = $delayBatches * ($tau + 2 * $m)
+            $postDrift = @($candidateBatches | Where-Object { [int]$_.batch_index -gt $driftBatch -and -not (Test-PgBool $_.degraded) })
+            $deltas = @($postDrift | ForEach-Object { [double]$_.candidate_median_ms - [double]$_.baseline_median_ms })
+            $deltaMs = if ($deltas.Count -gt 0) { ($deltas | Measure-Object -Average).Average } else { 0.0 }
+            $excess = 0.0
+            foreach ($batch in $postDrift) {
+                $excess += $m * ([double]$batch.candidate_median_ms - [double]$batch.baseline_median_ms)
+                $excess += $tau * ([double]$batch.candidate_median_ms - [double]$batch.baseline_median_ms)
+            }
+            $bound = ($delayBatches * $tau + $m) * $deltaMs
+            $lines += "Drift onset: after batch $driftBatch ($($driftEvent.created_at)); detection at batch $detectBatch."
+            $lines += ""
+            $lines += "| Detection metric | Value |"
+            $lines += "| --- | --- |"
+            $lines += "| Detection delay (batches) | $delayBatches |"
+            $lines += "| Executions since onset (tau + 2m per period) | $executionsSinceOnset |"
+            $lines += "| Post-drift per-execution excess Delta (ms, batch medians) | $([math]::Round($deltaMs, 3)) |"
+            $lines += "| Measured cumulative excess runtime (ms, estimator: per post-onset period m*(cand-base) + tau*(cand-base)) | $([math]::Round($excess, 3)) |"
+            $lines += "| Proposition 2 bound (delay_periods*tau + m) * Delta (ms) | $([math]::Round($bound, 3)) |"
+            $lines += "| Note | Batch-driven prototype: no concurrent arrivals during re-measurement, so the lambda*m*r term is zero by construction. |"
+            $lines += ""
+        }
+        elseif ($null -eq $driftEvent) {
+            $ncSignaled = (@($candidateBatches | Where-Object { Test-PgBool $_.signaled })).Count -gt 0
+            $lines += "No drift induced for this candidate (negative control). CUSUM signaled: $ncSignaled."
+            $lines += ""
+        }
+    }
+
+    if ($events.Count -gt 0) {
+        $lines += "### Monitoring event timeline"
+        $lines += ""
+        $lines += "| Time (UTC) | Event | Candidate | Batch | Details |"
+        $lines += "| --- | --- | --- | --- | --- |"
+        foreach ($monitoringEvent in ($events | Sort-Object created_at)) {
+            $detailText = ([string]$monitoringEvent.details) -replace "\|", "/"
+            $lines += "| $($monitoringEvent.created_at) | $($monitoringEvent.event_type) | $($monitoringEvent.candidate_id) | $($monitoringEvent.batch_index) | $detailText |"
+        }
+        $lines += ""
+    }
+
+    return $lines
+}
+
+function Get-BudgetedMeasurementLines {
+    param([object[]] $WorkloadCaseResults)
+
+    $rows = @()
+    foreach ($caseResult in $WorkloadCaseResults) {
+        $detailsValue = $caseResult.PSObject.Properties["details"]
+        if ($null -eq $detailsValue -or [string]::IsNullOrWhiteSpace([string]$detailsValue.Value)) { continue }
+        $details = $null
+        try { $details = $detailsValue.Value | ConvertFrom-Json } catch { continue }
+        if ($null -eq $details) { continue }
+        $stageDetailsValue = $details.PSObject.Properties["stage_details"]
+        if ($null -eq $stageDetailsValue) { continue }
+        $budgetedValue = $stageDetailsValue.Value.PSObject.Properties["budgeted_measurement"]
+        $budgeted = if ($null -ne $budgetedValue) { $budgetedValue.Value } else { $null }
+        if ($null -eq $budgeted) { continue }
+        $candidatesValue = $budgeted.PSObject.Properties["candidates"]
+        if ($null -eq $candidatesValue -or $null -eq $candidatesValue.Value) { continue }
+        foreach ($outcome in $candidatesValue.Value) {
+            $outcomeEval = $outcome.PSObject.Properties["evaluation"]
+            $evalObj = if ($null -ne $outcomeEval) { $outcomeEval.Value } else { $null }
+            $improvementPropVal = if ($null -ne $evalObj) { $evalObj.PSObject.Properties["improvementPct"] } else { $null }
+            $improvementPct = if ($null -ne $improvementPropVal) { [double]$improvementPropVal.Value } else { 0.0 }
+            $promotedPropVal = if ($null -ne $evalObj) { $evalObj.PSObject.Properties["promoted"] } else { $null }
+            $promoted = if ($null -ne $promotedPropVal) { $promotedPropVal.Value } else { $false }
+            $candidateIdProp = $outcome.PSObject.Properties["candidateId"]
+            $candidateIdVal = if ($null -ne $candidateIdProp) { $candidateIdProp.Value } else { "" }
+            $argmaxProp = $budgeted.PSObject.Properties["argmaxCandidateId"]
+            $argmaxId = if ($null -ne $argmaxProp) { $argmaxProp.Value } else { "" }
+            $matchesProp = $budgeted.PSObject.Properties["selectionMatchesRuleFirst"]
+            $workloadProp = $caseResult.PSObject.Properties["workload_label"]
+            $rows += [pscustomobject]@{
+                workload = if ($null -ne $workloadProp) { $workloadProp.Value } else { "" }
+                candidate = $candidateIdVal
+                source = if ($null -ne $outcome.PSObject.Properties["sourceDetail"]) { $outcome.PSObject.Properties["sourceDetail"].Value } else { "" }
+                admission = if ($null -ne $outcome.PSObject.Properties["admissionIndex"]) { $outcome.PSObject.Properties["admissionIndex"].Value } else { "" }
+                improvement = [math]::Round($improvementPct, 2)
+                feasible = $promoted
+                argmax_pick = ($candidateIdVal -eq $argmaxId)
+                matches_rule_first = if ($null -ne $matchesProp) { $matchesProp.Value } else { $false }
+            }
+        }
+    }
+
+    if ($rows.Count -eq 0) { return @() }
+
+    $lines = @("", "## Budgeted Measurement (argmax selection)", "")
+    $lines += "| Workload | Candidate | Source | Admission # | Improvement % | Feasible | Argmax pick | Matches rule-first |"
+    $lines += "| --- | --- | --- | --- | --- | --- | --- | --- |"
+    foreach ($row in $rows) {
+        $lines += "| $($row.workload) | $($row.candidate) | $($row.source) | $($row.admission) | $($row.improvement) | $($row.feasible) | $($row.argmax_pick) | $($row.matches_rule_first) |"
+    }
+    $lines += ""
+    return $lines
+}
+
 function Get-RunMetadata {
     param([object[]] $Rows)
 
@@ -1142,6 +1313,12 @@ $summaryLines.Add("| H4 model scale | $($analysisSummary.h4_model_scale.status) 
 $summaryLines.Add("| H5 complementarity | $($analysisSummary.h5_complementarity.status) | $($analysisSummary.h5_complementarity.limitation) |")
 $summaryLines.Add("")
 $summaryLines.Add("This report is a post-hoc analysis artifact. It does not turn a controlled pilot into a public benchmark result.")
+$_statConfigLines = @(Get-StatisticalConfigurationLines -BootstrapIterations $BootstrapIterations -Seed $Seed -Alpha $Alpha -ImprovementThresholdPct $ImprovementThresholdPct)
+if ($_statConfigLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_statConfigLines) }
+$_monitoringLines = @(Get-PostActivationMonitoringLines -InputDirectory $InputDirectory)
+if ($_monitoringLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_monitoringLines) }
+$_budgetedLines = @(Get-BudgetedMeasurementLines -WorkloadCaseResults $workloadCaseRows)
+if ($_budgetedLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_budgetedLines) }
 $summaryLines | Set-Content -LiteralPath $markdownSummaryPath -Encoding UTF8
 
 Write-Host "Controlled analysis artifacts written to $OutputDirectory"

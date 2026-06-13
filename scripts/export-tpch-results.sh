@@ -114,4 +114,16 @@ GROUP BY c.template_fingerprint
 ORDER BY c.template_fingerprint
 ) TO '${export_dir}/pool_summary.csv' WITH CSV HEADER"
 
+for monitoring_table in monitoring_state remeasurement_batches monitoring_events; do
+  table_exists=$(psql "${connection}" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.${monitoring_table}') IS NOT NULL")
+  if [ "${table_exists}" = "t" ]; then
+    run_psql "\copy (
+    SELECT *
+    FROM ${monitoring_table}
+    WHERE experiment_run_id = ${run_id_literal}
+    ORDER BY 1
+    ) TO '${export_dir}/${monitoring_table}.csv' WITH CSV HEADER"
+  fi
+done
+
 echo "TPC-H metadata exports for ${TPCH_RESULT_RUN_ID} written to ${export_dir}."

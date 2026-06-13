@@ -36,6 +36,14 @@ internal sealed record RunnerOptions(
     int BackgroundOptimizerRounds,
     int BackgroundOptimizerParameterLimit,
     string OptimizerProfile,
+    string RunnerMode,
+    double MonitoringKPct,
+    double MonitoringHPct,
+    int MonitoringBatchPairs,
+    int MonitoringTauExecutions,
+    int MeasurementBudgetPerTemplate,
+    string RecordedCandidatesFile,
+    string SeededCandidatesFile,
     string HostCpuModel,
     string HostLogicalProcessorCount,
     string HostTotalMemoryBytes,
@@ -86,6 +94,14 @@ internal sealed record RunnerOptions(
             ParseInt("BACKGROUND_OPTIMIZER_ROUNDS", 1),
             ParseInt("BACKGROUND_OPTIMIZER_PARAMETER_LIMIT", 5),
             Environment.GetEnvironmentVariable("OPTIMIZER_PROFILE") ?? "controlled",
+            NormalizeRunnerMode(Environment.GetEnvironmentVariable("RUNNER_MODE") ?? "controlled"),
+            ParseDouble("MONITORING_K_PCT", 1.0),
+            ParseDouble("MONITORING_H_PCT", 4.0),
+            ParseInt("MONITORING_BATCH_PAIRS", 30),
+            ParseInt("MONITORING_TAU_EXECUTIONS", 10),
+            ParseInt("MEASUREMENT_BUDGET_PER_TEMPLATE", 1),
+            Environment.GetEnvironmentVariable("RECORDED_CANDIDATES_FILE") ?? string.Empty,
+            Environment.GetEnvironmentVariable("SEEDED_CANDIDATES_FILE") ?? string.Empty,
             Optional("HOST_CPU_MODEL"),
             Optional("HOST_LOGICAL_PROCESSOR_COUNT"),
             Optional("HOST_TOTAL_MEMORY_BYTES"),
@@ -118,6 +134,22 @@ internal sealed record RunnerOptions(
             "thompson" => "thompson",
             "ucb1" => "ucb1",
             _ => throw new InvalidOperationException("BANDIT_STRATEGY must be 'thompson' or 'ucb1'.")
+        };
+    }
+
+    private static string NormalizeRunnerMode(string value)
+    {
+        var normalized = value.Trim().ToLowerInvariant();
+        return normalized switch
+        {
+            "controlled" => "controlled",
+            "monitor-start" => "monitor-start",
+            "monitor-batch" => "monitor-batch",
+            "monitor-complete" => "monitor-complete",
+            "monitor-revalidate" => "monitor-revalidate",
+            "measure-recorded" => "measure-recorded",
+            _ => throw new InvalidOperationException(
+                "RUNNER_MODE must be one of: controlled, monitor-start, monitor-batch, monitor-complete, monitor-revalidate, measure-recorded.")
         };
     }
 

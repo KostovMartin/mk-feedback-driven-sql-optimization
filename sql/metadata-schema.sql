@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS candidates (
     template_fingerprint    text NOT NULL REFERENCES query_templates(template_fingerprint),
     sql_text                text NOT NULL,
     canonical_hash          text NOT NULL,
-    source_type             text NOT NULL CHECK (source_type IN ('rule', 'llm')),
+    source_type             text NOT NULL CHECK (source_type IN ('rule', 'llm', 'seeded')),
     source_detail           text NOT NULL,
     generation_metadata     jsonb,
     schema_snapshot_hash    text,
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS candidates (
     semantic_status         text NOT NULL DEFAULT 'unvalidated'
                             CHECK (semantic_status IN ('unvalidated', 'validated', 'failed')),
     promotion_status        text NOT NULL DEFAULT 'pool'
-                            CHECK (promotion_status IN ('pool', 'promoted', 'demoted', 'evicted')),
+                            CHECK (promotion_status IN ('pool', 'promoted', 'monitored', 'demoted', 'evicted')),
     rejection_reason        text,
     rejection_layer         integer,
     benchmark_runs          integer NOT NULL DEFAULT 0,
@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS benchmark_runs (
     candidate_id            uuid REFERENCES candidates(id),
     template_fingerprint    text NOT NULL REFERENCES query_templates(template_fingerprint),
     benchmark_phase         text NOT NULL DEFAULT 'search'
-                            CHECK (benchmark_phase IN ('search', 'held_out', 'baseline_calibration', 'overhead')),
+                            CHECK (benchmark_phase IN ('search', 'held_out', 'baseline_calibration', 'overhead', 'monitoring_routed', 'monitoring_remeasure', 'post_restoration')),
     run_pair_id             uuid NOT NULL DEFAULT gen_random_uuid(),
     parameter_set_id        text,
     execution_order         integer NOT NULL DEFAULT 1
@@ -245,7 +245,7 @@ CREATE INDEX IF NOT EXISTS idx_bandit_template ON bandit_state (template_fingerp
 CREATE TABLE IF NOT EXISTS decisions (
     id                      bigserial PRIMARY KEY,
     template_fingerprint    text NOT NULL REFERENCES query_templates(template_fingerprint),
-    decision_type           text NOT NULL CHECK (decision_type IN ('promote', 'demote', 'evict')),
+    decision_type           text NOT NULL CHECK (decision_type IN ('promote', 'demote', 'evict', 'monitor_start', 'monitor_ok', 'revalidate')),
     candidate_id            uuid NOT NULL REFERENCES candidates(id),
     reason                  text NOT NULL,
     baseline_median_ms      double precision,
@@ -364,3 +364,86 @@ SELECT
 FROM candidates
 WHERE promotion_status != 'evicted'
 GROUP BY template_fingerprint;
+
+-- Post-activation monitoring extension (IJOCTA publication 02).
+-- Idempotent constraint swaps for pre-existing metadata volumes.
+ALTER TABLE candidates DROP CONSTRAINT IF EXISTS candidates_promotion_status_check;
+ALTER TABLE candidates ADD CONSTRAINT candidates_promotion_status_check
+    CHECK (promotion_status IN ('pool', 'promoted', 'monitored', 'demoted', 'evicted'));
+
+-- 'seeded' candidates are purpose-built, directly supplied rewrites used by the controlled
+-- drift fixture; they pass the same equivalence, benchmark, and promotion gates as generated
+-- candidates.
+ALTER TABLE candidates DROP CONSTRAINT IF EXISTS candidates_source_type_check;
+ALTER TABLE candidates ADD CONSTRAINT candidates_source_type_check
+    CHECK (source_type IN ('rule', 'llm', 'seeded'));
+
+ALTER TABLE decisions DROP CONSTRAINT IF EXISTS decisions_decision_type_check;
+ALTER TABLE decisions ADD CONSTRAINT decisions_decision_type_check
+    CHECK (decision_type IN ('promote', 'demote', 'evict', 'monitor_start', 'monitor_ok', 'revalidate'));
+
+ALTER TABLE benchmark_runs DROP CONSTRAINT IF EXISTS benchmark_runs_benchmark_phase_check;
+ALTER TABLE benchmark_runs ADD CONSTRAINT benchmark_runs_benchmark_phase_check
+    CHECK (benchmark_phase IN ('search', 'held_out', 'baseline_calibration', 'overhead', 'monitoring_routed', 'monitoring_remeasure', 'post_restoration'));
+
+CREATE TABLE IF NOT EXISTS monitoring_state (
+    experiment_run_id       text NOT NULL,
+    template_fingerprint    text NOT NULL REFERENCES query_templates(template_fingerprint),
+    candidate_id            uuid NOT NULL REFERENCES candidates(id),
+    mu_ref_pct              double precision NOT NULL,
+    k_pct                   double precision NOT NULL,
+    h_pct                   double precision NOT NULL,
+    tau_executions          integer NOT NULL,
+    batch_pairs             integer NOT NULL,
+    cusum_current           double precision NOT NULL DEFAULT 0,
+    batch_count             integer NOT NULL DEFAULT 0,
+    status                  text NOT NULL DEFAULT 'monitoring'
+                            CHECK (status IN ('monitoring', 'signaled', 'demoted', 'completed_ok')),
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    updated_at              timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (experiment_run_id, candidate_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_monitoring_state_template
+    ON monitoring_state (experiment_run_id, template_fingerprint);
+
+CREATE TABLE IF NOT EXISTS remeasurement_batches (
+    id                          bigserial PRIMARY KEY,
+    experiment_run_id           text NOT NULL,
+    template_fingerprint        text NOT NULL REFERENCES query_templates(template_fingerprint),
+    candidate_id                uuid NOT NULL REFERENCES candidates(id),
+    batch_index                 integer NOT NULL CHECK (batch_index > 0),
+    pair_count                  integer NOT NULL,
+    valid_pair_count            integer NOT NULL,
+    baseline_median_ms          double precision,
+    candidate_median_ms         double precision,
+    batch_median_improvement_pct double precision,
+    mu_ref_pct                  double precision NOT NULL,
+    k_pct                       double precision NOT NULL,
+    h_pct                       double precision NOT NULL,
+    cusum_before                double precision NOT NULL,
+    cusum_after                 double precision NOT NULL,
+    signaled                    boolean NOT NULL DEFAULT false,
+    degraded                    boolean NOT NULL DEFAULT false,
+    created_at                  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (experiment_run_id, candidate_id, batch_index)
+);
+
+CREATE TABLE IF NOT EXISTS monitoring_events (
+    id                      bigserial PRIMARY KEY,
+    experiment_run_id       text NOT NULL,
+    -- Intentionally no FK: run-level events (e.g. run_aborted) record the placeholder 'n/a'.
+    template_fingerprint    text NOT NULL,
+    candidate_id            uuid,
+    event_type              text NOT NULL CHECK (event_type IN (
+                                'monitoring_started', 'remeasurement', 'drift_induced',
+                                'regression_detected', 'demoted', 'fallback_restored',
+                                'post_restoration_check', 'monitor_ok', 'revalidated',
+                                'run_aborted')),
+    batch_index             integer,
+    details                 jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at              timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_monitoring_events_run
+    ON monitoring_events (experiment_run_id, created_at);

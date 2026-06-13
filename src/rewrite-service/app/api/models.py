@@ -141,6 +141,18 @@ class EquivalenceResponse(BaseModel):
     checked_at: str
 
 
+class BuildCandidateRequest(BaseModel):
+    """Wrap an externally supplied (seeded) candidate as a structurally validated
+    CandidateResponse, so a known equivalent rewrite can flow through the standard
+    validation, benchmarking, and promotion path without rule or LLM generation."""
+
+    original_sql: str
+    candidate_sql: str
+    source_type: str = "seeded"
+    source_detail: str = "seeded:candidate"
+    applied_rules: list[str] = Field(default_factory=list)
+
+
 class ParseAnalyzeRequest(BaseModel):
     sql: str
     check_fragment: bool = True

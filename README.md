@@ -103,6 +103,53 @@ Run all main corpora sequentially:
 .\scripts\run-main-run.ps1 -Model qwen3.6:35b-a3b-q4_K_M -All
 ```
 
+## Candidate Lifecycle: Drift Monitoring, Budgeted Selection, and Forgone-Improvement Sampling
+
+These runs extend the candidate lifecycle beyond a single activation decision. They add a
+post-activation monitoring stage that can detect regression and demote an active candidate, a
+selection step that chooses among several measured candidates instead of confirming one, and a
+measurement-only mode for re-checking candidates that were never benchmarked. They remain
+research-prototype evaluation capabilities, not production features: the language model stays a
+candidate proposer only, and equivalence stays empirical result-set equivalence over the
+configured data and parameters.
+
+- **Drift monitoring and demotion of an activated candidate.** After activation, the candidate
+  is re-measured against the original query in periodic paired batches, and the signed
+  improvement of each batch is tracked with a one-sided CUSUM detector. When the improvement
+  degrades past the configured threshold the candidate transitions `Activated -> Monitored ->
+  Demoted`, the original query is restored as the routed fallback, and the demoted candidate is
+  returned to the pool for revalidation rather than re-activated automatically. The run is a
+  controlled fixture: a directly supplied (seeded) rewrite is activated on real paired
+  evidence, then a recorded physical-design change (an added index) induces a genuine
+  regression for the monitor to catch.
+
+  ```powershell
+  .\scripts\run-drift-experiment.ps1 -DriftScenario m
+  ```
+
+- **Choosing among several measured candidates (measurement budget > 1).** By default a single
+  validated candidate per query is measured and confirmed. Raising the per-query measurement
+  budget admits more than one validated candidate, measures each under the same paired
+  methodology, and activates the feasible candidate with the largest measured improvement -- an
+  explicit selection (argmax) rather than feasibility confirmation of one candidate.
+
+  ```powershell
+  .\scripts\run-budget2-experiment.ps1 -Model qwen3.6:35b-a3b-q4_K_M
+  ```
+
+- **Measuring candidates that were validated but never benchmarked.** A seeded random sample of
+  previously validated-but-unmeasured candidates is re-measured with the standard paired
+  methodology, with promotion disabled, to estimate how much improvement was left on the table
+  by measuring only a subset of validated candidates.
+
+  ```powershell
+  .\scripts\run-forgone-sample.ps1
+  ```
+
+The statistical-analysis configuration shared by these runs (bootstrap variant, resample count,
+seed, and activation thresholds) is documented in
+[docs/statistical-analysis-configuration.md](docs/statistical-analysis-configuration.md).
+
 ## Results and Artifacts
 
 - Main runs create machine-readable exports under `experiment-runs/<corpus>/<run-id>/`.
@@ -133,6 +180,7 @@ Unless otherwise stated, the source code in this repository is licensed under th
 - `src/QueryOptimizer.WorkloadRunner/`: .NET workload runner and coordinator
 - `src/rewrite-service/`: FastAPI SQL parsing, rewrite generation, validation, and equivalence service
 - `scripts/`: public verification/main-run entry points plus private helpers under `scripts/lib/`
-- `tpch-generator/`: local generation of TPC-H, parameterized TPC-H, custom real-world, and JOB/IMDB workload artifacts
+- `tpch-generator/`: local generation of TPC-H, parameterized TPC-H, custom real-world, drift, and JOB/IMDB workload artifacts
+- `docs/`: supplementary configuration and verification notes (statistical-analysis configuration, allocation-rule verification)
 - `experiment-results/`: curated human-readable result interpretation added after runs
-- `experiment-artifacts/`: flat raw run-data bundles written by main runs
+- `experiment-artifacts/`: flat raw run-data bundles written by main and extension runs
