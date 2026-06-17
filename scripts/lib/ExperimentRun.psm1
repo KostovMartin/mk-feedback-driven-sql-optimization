@@ -175,6 +175,8 @@ function New-RawRunDataBundle {
         "controlled_pair_summary.csv",
         "controlled_template_summary.csv",
         "controlled_hypothesis_summary.md",
+        "formal_equivalence_checks.csv",
+        "formal_gate_summary.md",
         "job-imdb-resource-manifest.json",
         "monitoring_state.csv",
         "remeasurement_batches.csv",

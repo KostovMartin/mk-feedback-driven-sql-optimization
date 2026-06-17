@@ -1,6 +1,8 @@
 using QueryOptimizer.WorkloadRunner.Tests.Bandits;
 using QueryOptimizer.WorkloadRunner.Tests;
+using QueryOptimizer.WorkloadRunner.Tests.Configuration;
 using QueryOptimizer.WorkloadRunner.Tests.Promotion;
+using QueryOptimizer.WorkloadRunner.Tests.RewriteService;
 
 try
 {
@@ -10,6 +12,8 @@ try
     CusumDetectorTests.Run();
     MonitoringTransitionsTests.Run();
     BudgetedSelectionTests.Run();
+    AdversarialResultDtoTests.Run();
+    RunnerOptionsTests.Run();
     Console.WriteLine("QueryOptimizer.WorkloadRunner.Tests: all tests passed.");
     return 0;
 }

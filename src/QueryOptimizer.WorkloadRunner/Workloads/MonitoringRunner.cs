@@ -18,6 +18,9 @@ internal sealed partial class ControlledWorkloadRunner
             case "measure-recorded":
                 await RunMeasureRecordedAsync(cancellationToken);
                 return;
+            case "gate-recorded":
+                await RunGateRecordedAsync(cancellationToken);
+                return;
             default:
                 throw new InvalidOperationException($"Unsupported runner mode '{_options.RunnerMode}'.");
         }

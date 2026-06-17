@@ -16,6 +16,14 @@ class ParameterSet(BaseModel):
     parameters: list[ParameterValue]
 
 
+class ParameterSignatureEntry(BaseModel):
+    """Types-only description of a query's bound parameters. The adversarial gate
+    synthesizes its own values from the type, so no concrete value is carried here."""
+
+    position: str
+    type: str
+
+
 class GenerationConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -102,11 +110,30 @@ class GenerateCandidatesResponse(BaseModel):
     stats: GenerationStats
 
 
+class AdversarialGateConfig(BaseModel):
+    enabled: bool = False
+    instance_budget: int = 12
+    seed: int = 7
+    per_instance_timeout_ms: int = 10000
+
+
+class AdversarialGateResult(BaseModel):
+    attempted: bool
+    status: str
+    supported_fragment: bool
+    instances_tried: int = 0
+    valid_instances: int = 0
+    witness: dict[str, Any] | None = None
+    diagnostics: dict[str, Any] = Field(default_factory=dict)
+    elapsed_ms: float | None = None
+
+
 class EquivalenceConfig(BaseModel):
     comparison_method: str = "auto"
     max_rows_full_compare: int = 100000
     float_epsilon: float = 1e-9
     timeout_ms: int = 60000
+    adversarial: AdversarialGateConfig = Field(default_factory=AdversarialGateConfig)
 
 
 class EquivalenceRequest(BaseModel):
@@ -116,6 +143,8 @@ class EquivalenceRequest(BaseModel):
     candidate_sql: str
     parameter_sets: list[ParameterSet]
     config: EquivalenceConfig = Field(default_factory=EquivalenceConfig)
+    schema_context: dict[str, Any] | None = None
+    parameter_signature: list[ParameterSignatureEntry] = Field(default_factory=list)
 
 
 class EquivalenceCheckResponse(BaseModel):
@@ -139,6 +168,7 @@ class EquivalenceResponse(BaseModel):
     parameter_sets_checked: int
     mismatch_detail: dict[str, Any] | None
     checked_at: str
+    adversarial_result: AdversarialGateResult | None = None
 
 
 class BuildCandidateRequest(BaseModel):

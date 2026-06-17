@@ -667,6 +667,7 @@ def test_root_public_powershell_surface_is_simplified() -> None:
         "run-drift-experiment.ps1",
         "run-fast-check.ps1",
         "run-forgone-sample.ps1",
+        "run-formal-gate-experiment.ps1",
         "run-main-run.ps1",
     ]
 
@@ -680,6 +681,7 @@ def test_fast_check_syntax_checks_public_surface_and_private_helpers() -> None:
         "scripts\\run-drift-experiment.ps1",
         "scripts\\run-budget2-experiment.ps1",
         "scripts\\run-forgone-sample.ps1",
+        "scripts\\run-formal-gate-experiment.ps1",
         "scripts\\lib\\ExperimentRun.psm1",
         "scripts\\lib\\run-drift-evaluation.ps1",
         "scripts\\lib\\analyze-results.ps1",

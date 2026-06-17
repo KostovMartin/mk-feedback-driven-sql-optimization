@@ -447,3 +447,24 @@ CREATE TABLE IF NOT EXISTS monitoring_events (
 
 CREATE INDEX IF NOT EXISTS idx_monitoring_events_run
     ON monitoring_events (experiment_run_id, created_at);
+
+-- Adversarial equivalence gate (IJOCTA pub-02 extension). Records the schema-aware
+-- PostgreSQL adversarial gate outcome per candidate. Never stores PROVEN_EQ (the gate is
+-- sound for non-equivalence only); witness holds a synthetic counterexample instance.
+CREATE TABLE IF NOT EXISTS formal_equivalence_checks (
+    id                   bigserial PRIMARY KEY,
+    experiment_run_id    text NOT NULL,
+    candidate_id         uuid REFERENCES candidates(id),
+    template_fingerprint text,
+    method               text NOT NULL DEFAULT 'postgres_adversarial',
+    status               text NOT NULL,
+    supported_fragment   boolean NOT NULL DEFAULT false,
+    instances_tried      integer NOT NULL DEFAULT 0,
+    valid_instances      integer NOT NULL DEFAULT 0,
+    witness              jsonb,
+    diagnostics          jsonb NOT NULL DEFAULT '{}'::jsonb,
+    elapsed_ms           double precision,
+    checked_at           timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_formal_eq_run ON formal_equivalence_checks (experiment_run_id, checked_at);

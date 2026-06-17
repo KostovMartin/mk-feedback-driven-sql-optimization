@@ -126,4 +126,14 @@ for monitoring_table in monitoring_state remeasurement_batches monitoring_events
   fi
 done
 
+formal_eq_exists=$(psql "${connection}" -v ON_ERROR_STOP=1 -Atc "SELECT to_regclass('public.formal_equivalence_checks') IS NOT NULL")
+if [ "${formal_eq_exists}" = "t" ]; then
+  run_psql "\copy (
+  SELECT *
+  FROM formal_equivalence_checks
+  WHERE experiment_run_id = ${run_id_literal}
+  ORDER BY checked_at
+  ) TO '${export_dir}/formal_equivalence_checks.csv' WITH CSV HEADER"
+fi
+
 echo "TPC-H metadata exports for ${TPCH_RESULT_RUN_ID} written to ${export_dir}."

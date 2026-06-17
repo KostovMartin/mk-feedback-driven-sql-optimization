@@ -241,6 +241,8 @@ internal sealed partial class ControlledWorkloadRunner
         string originalSql,
         string candidateSql,
         IReadOnlyList<ParameterSet> parameterSets,
+        SchemaContextPayload? schemaContext,
+        IReadOnlyList<object> parameterSignature,
         CancellationToken cancellationToken)
     {
         return await PostJsonAsync<EquivalenceResponse>(
@@ -252,12 +254,20 @@ internal sealed partial class ControlledWorkloadRunner
                 original_sql = originalSql,
                 candidate_sql = candidateSql,
                 parameter_sets = parameterSets,
+                schema_context = _options.AdversarialGateEnabled ? schemaContext : null,
+                parameter_signature = parameterSignature,
                 config = new
                 {
                     comparison_method = "full_comparison",
                     max_rows_full_compare = _options.EquivalenceMaxRowsFullCompare,
                     float_epsilon = 1e-9,
-                    timeout_ms = _options.EquivalenceTimeoutMs
+                    timeout_ms = _options.EquivalenceTimeoutMs,
+                    adversarial = new
+                    {
+                        enabled = _options.AdversarialGateEnabled,
+                        instance_budget = _options.AdversarialGateInstanceBudget,
+                        seed = _options.AdversarialGateSeed
+                    }
                 }
             },
             cancellationToken);

@@ -226,13 +226,30 @@ internal sealed partial class ControlledWorkloadRunner
                 candidateId ??= intakeCandidateId;
 
                 stage = "equivalence_validation";
+                var parameterSignature = validationParameterSets.Count > 0
+                    ? validationParameterSets[0].Parameters
+                        .Select(p => (object)new { position = p.Position, type = p.Type })
+                        .ToArray()
+                    : Array.Empty<object>();
                 var equivalence = await ValidateEquivalenceAsync(
                     intakeCandidateId,
                     normalizedSql,
                     intakeCandidate.SqlText,
                     validationParameterSets,
+                    schemaContext,
+                    parameterSignature,
                     cancellationToken);
                 await PersistEquivalenceAsync(metadataConnection, intakeCandidateId, equivalence, cancellationToken);
+
+                if (_options.AdversarialGateEnabled && equivalence.AdversarialResult is not null)
+                {
+                    await InsertFormalEquivalenceCheckAsync(
+                        metadataConnection,
+                        intakeCandidateId,
+                        templateFingerprint,
+                        equivalence.AdversarialResult,
+                        cancellationToken);
+                }
 
                 if (!equivalence.Passed)
                 {

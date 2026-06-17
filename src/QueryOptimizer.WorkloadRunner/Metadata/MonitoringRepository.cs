@@ -393,6 +393,40 @@ internal sealed partial class ControlledWorkloadRunner
         return result is not null;
     }
 
+    private async Task InsertFormalEquivalenceCheckAsync(
+        NpgsqlConnection connection,
+        Guid candidateId,
+        string templateFingerprint,
+        AdversarialResultDto result,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO formal_equivalence_checks (
+                experiment_run_id, candidate_id, template_fingerprint, method, status,
+                supported_fragment, instances_tried, valid_instances, witness, elapsed_ms)
+            VALUES (@experimentRunId, @candidateId, @templateFingerprint, 'postgres_adversarial',
+                    @status, @supported, @tried, @valid, @witness, @elapsedMs);
+            """;
+        command.Parameters.AddWithValue("experimentRunId", _options.ExperimentRunId);
+        command.Parameters.AddWithValue("candidateId", candidateId);
+        command.Parameters.AddWithValue("templateFingerprint", templateFingerprint);
+        command.Parameters.AddWithValue("status", result.Status);
+        command.Parameters.AddWithValue("supported", result.SupportedFragment);
+        command.Parameters.AddWithValue("tried", result.InstancesTried);
+        command.Parameters.AddWithValue("valid", result.ValidInstances);
+        command.Parameters.Add(new NpgsqlParameter("witness", NpgsqlTypes.NpgsqlDbType.Jsonb)
+        {
+            Value = result.Witness.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+                ? DBNull.Value : result.Witness.GetRawText()
+        });
+        command.Parameters.Add(new NpgsqlParameter("elapsedMs", NpgsqlTypes.NpgsqlDbType.Double)
+        {
+            Value = result.ElapsedMs.HasValue ? result.ElapsedMs.Value : DBNull.Value
+        });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private async Task DemoteWithFallbackAsync(
         NpgsqlConnection connection,
         string templateFingerprint,

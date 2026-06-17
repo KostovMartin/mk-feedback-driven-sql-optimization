@@ -125,6 +125,12 @@ internal sealed class EquivalenceResponse
     [JsonPropertyName("passed")]
     public bool Passed { get; init; }
 
+    [JsonPropertyName("status")]
+    public string? Status { get; init; }
+
+    [JsonPropertyName("adversarial_result")]
+    public AdversarialResultDto? AdversarialResult { get; init; }
+
     [JsonPropertyName("method_used")]
     public string MethodUsed { get; init; } = "full_comparison";
 
@@ -133,6 +139,17 @@ internal sealed class EquivalenceResponse
 
     [JsonPropertyName("mismatch_detail")]
     public JsonElement MismatchDetail { get; init; }
+}
+
+internal sealed class AdversarialResultDto
+{
+    [JsonPropertyName("attempted")] public bool Attempted { get; init; }
+    [JsonPropertyName("status")] public string Status { get; init; } = "UNKNOWN";
+    [JsonPropertyName("supported_fragment")] public bool SupportedFragment { get; init; }
+    [JsonPropertyName("instances_tried")] public int InstancesTried { get; init; }
+    [JsonPropertyName("valid_instances")] public int ValidInstances { get; init; }
+    [JsonPropertyName("witness")] public JsonElement Witness { get; init; }
+    [JsonPropertyName("elapsed_ms")] public double? ElapsedMs { get; init; }
 }
 
 internal sealed class EquivalenceCheckDto

@@ -520,6 +520,36 @@ function Get-BudgetedMeasurementLines {
     return $lines
 }
 
+function Get-AdversarialGateLines {
+    param([string] $InputDirectory)
+    $path = Join-Path $InputDirectory "formal_equivalence_checks.csv"
+    if (-not (Test-Path $path)) { return @() }
+    $rows = @(Import-Csv $path)
+    if ($rows.Count -eq 0) { return @() }
+    $lines = @("", "## Adversarial Equivalence Gate", "")
+    $lines += "Schema-aware PostgreSQL adversarial gate (sound non-equivalence detection plus"
+    $lines += "strengthened empirical equivalence; never claims formal PROVEN_EQ)."
+    $lines += ""
+    $lines += "| Status | Count |"
+    $lines += "| --- | --- |"
+    foreach ($g in ($rows | Group-Object status | Sort-Object Name)) {
+        $lines += "| $($g.Name) | $($g.Count) |"
+    }
+    $lines += ""
+    $neq = @($rows | Where-Object { $_.status -eq 'PROVEN_NEQ' })
+    if ($neq.Count -gt 0) {
+        $lines += "Proven non-equivalences: $($neq.Count). Example witnesses (truncated):"
+        $lines += ""
+        foreach ($r in ($neq | Select-Object -First 3)) {
+            $w = ([string]$r.witness)
+            if ($w.Length -gt 400) { $w = $w.Substring(0, 400) + "..." }
+            $lines += "- candidate $($r.candidate_id): $w"
+        }
+        $lines += ""
+    }
+    return $lines
+}
+
 function Get-RunMetadata {
     param([object[]] $Rows)
 
@@ -1319,6 +1349,8 @@ $_monitoringLines = @(Get-PostActivationMonitoringLines -InputDirectory $InputDi
 if ($_monitoringLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_monitoringLines) }
 $_budgetedLines = @(Get-BudgetedMeasurementLines -WorkloadCaseResults $workloadCaseRows)
 if ($_budgetedLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_budgetedLines) }
+$_gateLines = @(Get-AdversarialGateLines -InputDirectory $InputDirectory)
+if ($_gateLines.Count -gt 0) { $summaryLines.AddRange([string[]]$_gateLines) }
 $summaryLines | Set-Content -LiteralPath $markdownSummaryPath -Encoding UTF8
 
 Write-Host "Controlled analysis artifacts written to $OutputDirectory"

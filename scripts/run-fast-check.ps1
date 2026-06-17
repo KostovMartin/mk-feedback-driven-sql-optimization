@@ -67,6 +67,7 @@ try {
         "scripts\run-drift-experiment.ps1",
         "scripts\run-budget2-experiment.ps1",
         "scripts\run-forgone-sample.ps1",
+        "scripts\run-formal-gate-experiment.ps1",
         "scripts\lib\ExperimentRun.psm1",
         "scripts\lib\analyze-results.ps1",
         "scripts\lib\export-monitoring-window.ps1",

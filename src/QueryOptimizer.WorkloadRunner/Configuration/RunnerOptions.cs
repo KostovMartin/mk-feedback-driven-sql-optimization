@@ -44,6 +44,9 @@ internal sealed record RunnerOptions(
     int MeasurementBudgetPerTemplate,
     string RecordedCandidatesFile,
     string SeededCandidatesFile,
+    bool AdversarialGateEnabled,
+    int AdversarialGateInstanceBudget,
+    int AdversarialGateSeed,
     string HostCpuModel,
     string HostLogicalProcessorCount,
     string HostTotalMemoryBytes,
@@ -102,6 +105,9 @@ internal sealed record RunnerOptions(
             ParseInt("MEASUREMENT_BUDGET_PER_TEMPLATE", 1),
             Environment.GetEnvironmentVariable("RECORDED_CANDIDATES_FILE") ?? string.Empty,
             Environment.GetEnvironmentVariable("SEEDED_CANDIDATES_FILE") ?? string.Empty,
+            ParseBool("ADVERSARIAL_GATE_ENABLED", false),
+            ParseInt("ADVERSARIAL_GATE_INSTANCE_BUDGET", 12),
+            ParseInt("ADVERSARIAL_GATE_SEED", 7),
             Optional("HOST_CPU_MODEL"),
             Optional("HOST_LOGICAL_PROCESSOR_COUNT"),
             Optional("HOST_TOTAL_MEMORY_BYTES"),
@@ -148,8 +154,9 @@ internal sealed record RunnerOptions(
             "monitor-complete" => "monitor-complete",
             "monitor-revalidate" => "monitor-revalidate",
             "measure-recorded" => "measure-recorded",
+            "gate-recorded" => "gate-recorded",
             _ => throw new InvalidOperationException(
-                "RUNNER_MODE must be one of: controlled, monitor-start, monitor-batch, monitor-complete, monitor-revalidate, measure-recorded.")
+                "RUNNER_MODE must be one of: controlled, monitor-start, monitor-batch, monitor-complete, monitor-revalidate, measure-recorded, gate-recorded.")
         };
     }
 

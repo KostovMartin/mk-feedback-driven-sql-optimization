@@ -11,6 +11,7 @@ from typing import Any
 import psycopg
 
 from app.api.models import (
+    AdversarialGateResult,
     EquivalenceCheckResponse,
     EquivalenceRequest,
     EquivalenceResponse,
@@ -39,6 +40,20 @@ def validate_equivalence(
 ) -> EquivalenceResponse:
     checks: list[EquivalenceCheckResponse] = []
     aggregate_mismatch: dict[str, Any] | None = None
+
+    gate_result = _maybe_run_adversarial_gate(connection_string, request)
+    if gate_result is not None and gate_result.status == "PROVEN_NEQ":
+        return EquivalenceResponse(
+            request_id=request.request_id,
+            candidate_id=request.candidate_id,
+            passed=False,
+            method_used="postgres_adversarial",
+            checks=[],
+            parameter_sets_checked=0,
+            mismatch_detail={"reason": "adversarial_proven_neq", "witness": gate_result.witness},
+            checked_at=datetime.now(UTC).isoformat(),
+            adversarial_result=gate_result,
+        )
 
     with psycopg.connect(connection_string, autocommit=True) as connection:
         connection.execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -70,7 +85,98 @@ def validate_equivalence(
         parameter_sets_checked=len(checks),
         mismatch_detail=aggregate_mismatch,
         checked_at=datetime.now(UTC).isoformat(),
+        adversarial_result=gate_result,
     )
+
+
+def _maybe_run_adversarial_gate(
+    connection_string: str, request: EquivalenceRequest
+) -> AdversarialGateResult | None:
+    config = request.config.adversarial
+    if not config.enabled or not request.schema_context:
+        return None
+    from app.validation.formal_fragment import classify_fragment
+    from app.validation.schema_slice import UnsupportedSchema, build_schema_slice
+
+    fragment = classify_fragment(
+        request.original_sql, request.candidate_sql, request.schema_context
+    )
+    if not fragment.supported:
+        return AdversarialGateResult(
+            attempted=True,
+            status="UNSUPPORTED_FRAGMENT",
+            supported_fragment=False,
+            diagnostics={"reasons": fragment.reasons},
+        )
+    referenced = _referenced_tables(request.original_sql) | _referenced_tables(
+        request.candidate_sql
+    )
+    try:
+        schema_slice = build_schema_slice(request.schema_context, sorted(referenced))
+    except UnsupportedSchema as exc:
+        return AdversarialGateResult(
+            attempted=True,
+            status="UNSUPPORTED_FRAGMENT",
+            supported_fragment=False,
+            diagnostics={"reason": str(exc)},
+        )
+    except Exception as exc:  # noqa: BLE001 - a malformed schema_context must not 500
+        return AdversarialGateResult(
+            attempted=True,
+            status="ERROR",
+            supported_fragment=True,
+            diagnostics={"error": f"build_schema_slice: {type(exc).__name__}: {exc}"},
+        )
+    from app.validation.adversarial_equivalence import run_adversarial_gate
+
+    signature = [{"position": p.position, "type": p.type} for p in request.parameter_signature]
+    try:
+        with psycopg.connect(connection_string, autocommit=False) as conn:
+            decision = run_adversarial_gate(
+                conn,
+                original_sql=request.original_sql,
+                candidate_sql=request.candidate_sql,
+                parameter_signature=signature,
+                schema_slice=schema_slice,
+                instance_budget=config.instance_budget,
+                seed=config.seed,
+                float_epsilon=request.config.float_epsilon,
+            )
+            conn.rollback()
+    except UnsupportedSchema as exc:
+        # render_temp_ddl rejects a column type the slice could not model.
+        return AdversarialGateResult(
+            attempted=True,
+            status="UNSUPPORTED_FRAGMENT",
+            supported_fragment=False,
+            diagnostics={"reason": str(exc)},
+        )
+    except Exception as exc:  # noqa: BLE001 - the gate is default-off supplementary
+        # evidence; any failure must degrade to a recorded ERROR verdict, never a 500
+        # that breaks the row-comparison validation the runner depends on.
+        return AdversarialGateResult(
+            attempted=True,
+            status="ERROR",
+            supported_fragment=True,
+            diagnostics={"error": f"{type(exc).__name__}: {exc}"},
+        )
+    return AdversarialGateResult(
+        attempted=True,
+        status=decision.status,
+        supported_fragment=True,
+        instances_tried=decision.instances_tried,
+        valid_instances=decision.valid_instances,
+        witness=decision.witness,
+        diagnostics=decision.diagnostics,
+        elapsed_ms=decision.elapsed_ms,
+    )
+
+
+_TABLE_REF_RE = re.compile(r"\b(?:from|join)\s+([a-zA-Z_]\w*)", re.IGNORECASE)
+
+
+def _referenced_tables(sql: str) -> set[str]:
+    return {m.group(1).lower() for m in _TABLE_REF_RE.finditer(sql)}
 
 
 def _compare_for_parameter_set(
