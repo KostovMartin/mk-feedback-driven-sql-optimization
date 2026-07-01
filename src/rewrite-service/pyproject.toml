@@ -8,6 +8,7 @@ dependencies = [
   "uvicorn==0.46.0",
   "pglast==7.13",
   "psycopg[binary]==3.3.3",
+  "duckdb==1.5.2",
   "pydantic==2.13.3",
   "httpx==0.28.1",
   "xxhash==3.7.0",

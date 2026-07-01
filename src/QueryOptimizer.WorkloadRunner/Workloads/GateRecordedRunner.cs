@@ -24,7 +24,7 @@ internal sealed partial class ControlledWorkloadRunner
             ?? throw new InvalidOperationException($"No entries found in {_options.RecordedCandidatesFile}.");
 
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
-        await using var targetConnection = await OpenWithRetryAsync(_options.TargetDbConnection, cancellationToken);
+        await using var targetConnection = await TargetConnections.OpenTargetAsync(_options.TargetEngine, _options.TargetDbConnection, cancellationToken);
 
         var attempted = 0;
         var supported = 0;
@@ -48,7 +48,7 @@ internal sealed partial class ControlledWorkloadRunner
                     cancellationToken);
 
                 stage = "schema_context";
-                var schemaContext = await LoadSchemaContextAsync(targetConnection, parse.TablesReferenced, cancellationToken);
+                var schemaContext = await LoadSchemaContextAsync(targetConnection, _options.TargetEngine, parse.TablesReferenced, cancellationToken);
 
                 stage = "upsert_template";
                 await UpsertTemplateAsync(metadataConnection, templateFingerprint, normalizedSql, parse.TablesReferenced, cancellationToken);

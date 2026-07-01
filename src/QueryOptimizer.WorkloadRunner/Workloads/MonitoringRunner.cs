@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+using System.Data.Common;
 using Npgsql;
 
 namespace QueryOptimizer.WorkloadRunner;
@@ -30,7 +31,7 @@ internal sealed partial class ControlledWorkloadRunner
     {
         var workloadItems = await LoadWorkloadItemsAsync(cancellationToken);
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
-        await using var targetConnection = await OpenWithRetryAsync(_options.TargetDbConnection, cancellationToken);
+        await using var targetConnection = await TargetConnections.OpenTargetAsync(_options.TargetEngine, _options.TargetDbConnection, cancellationToken);
 
         foreach (var workloadItem in workloadItems)
         {
@@ -131,7 +132,7 @@ internal sealed partial class ControlledWorkloadRunner
 
     private async Task RunMonitoringBatchAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         WorkloadItem workloadItem,
         string templateFingerprint,
         string baselineSql,

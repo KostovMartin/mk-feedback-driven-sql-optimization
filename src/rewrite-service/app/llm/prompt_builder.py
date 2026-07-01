@@ -36,12 +36,20 @@ def build_single_candidate_prompt(
     normalized_sql: str,
     schema_context: dict[str, Any],
     baseline_plan: dict[str, Any],
+    dialect: str = "PostgreSQL",
 ) -> PromptBundle:
+    # For dialect == "PostgreSQL" the prompts are byte-identical to the historical text (so the
+    # prompt hash is unchanged); other dialects swap only the engine name.
+    system_prompt = (
+        SYSTEM_PROMPT
+        if dialect == "PostgreSQL"
+        else SYSTEM_PROMPT.replace("PostgreSQL", dialect, 1)
+    )
     schema_text = _schema_context_text(schema_context)
     plan_text = _plan_context_text(baseline_plan)
     hint_text = _rewrite_hint_text(normalized_sql)
     user_prompt = (
-        "Optimize this PostgreSQL SELECT query for execution performance.\n\n"
+        f"Optimize this {dialect} SELECT query for execution performance.\n\n"
         "SCHEMA CONTEXT:\n"
         f"{schema_text}\n\n"
         "BASELINE PLAN CONTEXT:\n"
@@ -57,10 +65,10 @@ def build_single_candidate_prompt(
         "Use the same parameter placeholders."
     )
     prompt_hash = hashlib.sha256(
-        f"{PROMPT_TEMPLATE_VERSION}\n{SYSTEM_PROMPT}\n{user_prompt}".encode()
+        f"{PROMPT_TEMPLATE_VERSION}\n{system_prompt}\n{user_prompt}".encode()
     ).hexdigest()
     return PromptBundle(
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         user_prompt=user_prompt,
         prompt_version=PROMPT_TEMPLATE_VERSION,
         prompt_hash=prompt_hash,

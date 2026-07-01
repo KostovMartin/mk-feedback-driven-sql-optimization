@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -12,7 +13,7 @@ internal sealed partial class ControlledWorkloadRunner
 {
     private async Task<List<BenchmarkPair>> RunPairedBenchmarksAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         string templateFingerprint,
         Guid candidateId,
         string candidateSourceDetail,
@@ -140,7 +141,7 @@ internal sealed partial class ControlledWorkloadRunner
 
     private async Task<List<(string ParameterSetId, QueryMeasurement Measurement)>> RunBaselineCalibrationAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         string templateFingerprint,
         string baselineSql,
         IReadOnlyList<ParameterSet> parameterSets,
@@ -184,7 +185,7 @@ internal sealed partial class ControlledWorkloadRunner
     }
 
     private async Task<QueryMeasurement> ExecuteMeasuredAsync(
-        NpgsqlConnection connection,
+        DbConnection connection,
         string sql,
         ParameterSet parameterSet,
         CancellationToken cancellationToken)
@@ -195,8 +196,15 @@ internal sealed partial class ControlledWorkloadRunner
         for (var i = 0; i < _options.BenchmarkIterations; i++)
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = ToNpgsqlSql(sql);
-            BindParameters(command, parameterSet);
+            command.CommandText = TargetSql.Rewrite(_options.TargetEngine, sql);
+            if (TargetSql.IsDuckDb(_options.TargetEngine))
+            {
+                BindDuckDbParameters(command, parameterSet);
+            }
+            else
+            {
+                BindParameters((NpgsqlCommand)command, parameterSet);
+            }
 
             var stopwatch = Stopwatch.StartNew();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -279,6 +287,33 @@ internal sealed partial class ControlledWorkloadRunner
         var aggregateP95 = Percentile(measurements.Select(item => item.Measurement.P95ExecutionTime).ToArray(), 95);
         Console.WriteLine(FormattableString.Invariant(
             $"  aggregate: parameter_sets={measurements.Count}, mean_ms={aggregateMean:F3}, median_ms={aggregateMedian:F3}, p75_ms={aggregateP75:F3}, p95_ms={aggregateP95:F3}"));
+    }
+
+    private static void BindDuckDbParameters(DbCommand command, ParameterSet parameterSet)
+    {
+        foreach (var parameter in parameterSet.Parameters)
+        {
+            var name = parameter.Position.TrimStart('$');
+            var alreadyBound = false;
+            foreach (DbParameter existing in command.Parameters)
+            {
+                if (existing.ParameterName == name)
+                {
+                    alreadyBound = true;
+                    break;
+                }
+            }
+
+            if (alreadyBound)
+            {
+                continue;
+            }
+
+            var dbParameter = command.CreateParameter();
+            dbParameter.ParameterName = name;
+            dbParameter.Value = ToDbValue(parameter);
+            command.Parameters.Add(dbParameter);
+        }
     }
 
     private static void BindParameters(NpgsqlCommand command, ParameterSet parameterSet)

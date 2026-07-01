@@ -2,7 +2,7 @@
 namespace QueryOptimizer.WorkloadRunner;
 
 /// <summary>
-/// One-sided CUSUM over batch median signed paired improvements, per the IJOCTA
+/// One-sided CUSUM over batch median signed paired improvements, per the accompanying
 /// manuscript: S_0 = 0; S_i = max(0, S_{i-1} + (mu_ref - x_i - k)); signal when S_i > h.
 /// Research-prototype monitoring statistic for the controlled drift experiment.
 /// </summary>

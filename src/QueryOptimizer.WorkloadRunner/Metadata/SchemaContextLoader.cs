@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using Npgsql;
 
@@ -6,7 +7,8 @@ namespace QueryOptimizer.WorkloadRunner;
 internal sealed partial class ControlledWorkloadRunner
 {
     private static async Task<SchemaContextPayload> LoadSchemaContextAsync(
-        NpgsqlConnection connection,
+        DbConnection connection,
+        string engine,
         IReadOnlyList<string> tablesReferenced,
         CancellationToken cancellationToken)
     {
@@ -23,9 +25,17 @@ internal sealed partial class ControlledWorkloadRunner
         }
 
         var tables = new SortedDictionary<string, MutableSchemaTable>(StringComparer.OrdinalIgnoreCase);
-        await LoadSchemaColumnsAsync(connection, requestedTables, tables, cancellationToken);
-        await LoadSchemaIndexesAsync(connection, requestedTables, tables, cancellationToken);
-        await LoadSchemaConstraintsAsync(connection, requestedTables, tables, cancellationToken);
+        if (TargetSql.IsDuckDb(engine))
+        {
+            await LoadDuckDbSchemaAsync(connection, requestedTables, tables, cancellationToken);
+        }
+        else
+        {
+            var pg = (NpgsqlConnection)connection;
+            await LoadSchemaColumnsAsync(pg, requestedTables, tables, cancellationToken);
+            await LoadSchemaIndexesAsync(pg, requestedTables, tables, cancellationToken);
+            await LoadSchemaConstraintsAsync(pg, requestedTables, tables, cancellationToken);
+        }
 
         var payloadTables = tables.Values
             .Select(table => table.ToPayload())
@@ -183,6 +193,86 @@ internal sealed partial class ControlledWorkloadRunner
                     reader.GetFieldValue<string[]>(6)));
         }
     }
+
+    private static async Task LoadDuckDbSchemaAsync(
+        DbConnection connection,
+        string[] requestedTables,
+        SortedDictionary<string, MutableSchemaTable> tables,
+        CancellationToken cancellationToken)
+    {
+        var lowered = requestedTables.Select(table => table.ToLowerInvariant()).ToArray();
+        var placeholders = string.Join(", ", lowered.Select(_ => "?"));
+
+        await using (var columns = connection.CreateCommand())
+        {
+            columns.CommandText =
+                "SELECT table_schema, table_name, column_name, data_type, is_nullable, ordinal_position " +
+                "FROM information_schema.columns " +
+                $"WHERE lower(table_name) IN ({placeholders}) " +
+                "ORDER BY table_schema, table_name, ordinal_position";
+            AddPositionalParameters(columns, lowered);
+            await using var reader = await columns.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var table = GetOrAddTable(tables, reader.GetString(0), reader.GetString(1), rowEstimate: null);
+                table.Columns.Add(new SchemaColumnContext(
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    string.Equals(reader.GetString(4), "YES", StringComparison.OrdinalIgnoreCase),
+                    Convert.ToInt32(reader.GetValue(5))));
+            }
+        }
+
+        await using (var constraints = connection.CreateCommand())
+        {
+            constraints.CommandText =
+                "SELECT schema_name, table_name, constraint_type, " +
+                "array_to_string(constraint_column_names, ',') AS cols, " +
+                "referenced_table, array_to_string(referenced_column_names, ',') AS ref_cols " +
+                "FROM duckdb_constraints() " +
+                "WHERE constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY') " +
+                $"AND lower(table_name) IN ({placeholders})";
+            AddPositionalParameters(constraints, lowered);
+            await using var reader = await constraints.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var schema = reader.GetString(0);
+                var tableName = reader.GetString(1);
+                var type = reader.GetString(2) switch
+                {
+                    "PRIMARY KEY" => "primary_key",
+                    "UNIQUE" => "unique",
+                    "FOREIGN KEY" => "foreign_key",
+                    var other => other.ToLowerInvariant(),
+                };
+                var cols = SplitDuckDbList(reader.GetString(3));
+                var referencedTable = reader.IsDBNull(4) ? null : reader.GetString(4);
+                var refCols = reader.IsDBNull(5) ? [] : SplitDuckDbList(reader.GetString(5));
+                var table = GetOrAddTable(tables, schema, tableName, rowEstimate: null);
+                table.Constraints.Add(new SchemaConstraintContext(
+                    $"{tableName}_{type}_{table.Constraints.Count}",
+                    type,
+                    cols,
+                    referencedTable,
+                    refCols));
+            }
+        }
+    }
+
+    private static void AddPositionalParameters(DbCommand command, string[] values)
+    {
+        foreach (var value in values)
+        {
+            var parameter = command.CreateParameter();
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
+        }
+    }
+
+    private static string[] SplitDuckDbList(string value) =>
+        string.IsNullOrEmpty(value)
+            ? []
+            : value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     private static MutableSchemaTable GetOrAddTable(
         SortedDictionary<string, MutableSchemaTable> tables,

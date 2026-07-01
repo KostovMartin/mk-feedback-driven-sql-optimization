@@ -9,6 +9,7 @@ from app.api.models import (
     ModelRuntime,
     RejectedCandidate,
 )
+from app.config import settings
 from app.llm.client import ModelClient, ModelResponse, OllamaModelClient
 from app.llm.prompt_builder import build_single_candidate_prompt
 from app.llm.response_parser import parse_model_response
@@ -60,6 +61,7 @@ def apply_llm_candidates(
         normalized_sql=request.normalized_sql,
         schema_context=request.schema_context,
         baseline_plan=request.baseline_plan,
+        dialect="DuckDB" if settings.target_engine == "duckdb" else "PostgreSQL",
     )
 
     try:

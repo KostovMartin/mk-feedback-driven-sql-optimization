@@ -664,7 +664,10 @@ def test_root_public_powershell_surface_is_simplified() -> None:
 
     assert root_scripts == [
         "run-budget2-experiment.ps1",
+        "run-collapse-limit-sweep.ps1",
         "run-drift-experiment.ps1",
+        "run-duckdb-detached.ps1",
+        "run-duckdb-smoke.ps1",
         "run-fast-check.ps1",
         "run-forgone-sample.ps1",
         "run-formal-gate-experiment.ps1",

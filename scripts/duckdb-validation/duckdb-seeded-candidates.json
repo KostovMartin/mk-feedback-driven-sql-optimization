@@ -1,0 +1,14 @@
+[
+  {
+    "query_file": "q01.sql",
+    "candidate_sql": "SELECT\n  l_returnflag,\n  l_linestatus,\n  SUM(l_quantity) AS sum_qty,\n  SUM(l_extendedprice) AS sum_base_price,\n  SUM(l_extendedprice * (1 - l_discount)) AS sum_disc_price,\n  SUM(l_extendedprice * (1 - l_discount) * (1 + l_tax)) AS sum_charge,\n  AVG(l_quantity) AS avg_qty,\n  AVG(l_extendedprice) AS avg_price,\n  AVG(l_discount) AS avg_disc,\n  COUNT(*) AS count_order\nFROM lineitem\nWHERE $1::date >= l_shipdate\nGROUP BY l_returnflag, l_linestatus\nORDER BY l_returnflag, l_linestatus;",
+    "source_type": "seeded",
+    "source_detail": "seeded:duckdb-equivalence-smoke"
+  },
+  {
+    "query_file": "q06.sql",
+    "candidate_sql": "SELECT\n  SUM(l_extendedprice * l_discount) AS revenue\nFROM lineitem\nWHERE l_shipdate >= $1::date\n  AND l_shipdate < $1::date + INTERVAL '1 year'\n  AND l_discount BETWEEN $2::numeric - 0.01 AND $2::numeric + 0.01\n  AND $3::numeric > l_quantity;",
+    "source_type": "seeded",
+    "source_detail": "seeded:duckdb-equivalence-smoke"
+  }
+]

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -287,7 +288,7 @@ internal sealed partial class ControlledWorkloadRunner
     }
 
     private async Task<CandidatePreflightResult> PreflightCandidateSqlAsync(
-        NpgsqlConnection connection,
+        DbConnection connection,
         string baselineSql,
         string candidateSql,
         IReadOnlyList<ParameterSet> parameterSets,
@@ -332,16 +333,23 @@ internal sealed partial class ControlledWorkloadRunner
     }
 
     private async Task PreflightSqlAsync(
-        NpgsqlConnection connection,
+        DbConnection connection,
         string sql,
         ParameterSet parameterSet,
         CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
-        var explainTarget = ToNpgsqlSql(NormalizeSql(sql).TrimEnd(';'));
+        var explainTarget = TargetSql.Rewrite(_options.TargetEngine, NormalizeSql(sql).TrimEnd(';'));
         command.CommandText = $"EXPLAIN {explainTarget}";
         command.CommandTimeout = Math.Max(1, (int)Math.Ceiling(_options.EquivalenceTimeoutMs / 1000.0));
-        BindParameters(command, parameterSet);
+        if (TargetSql.IsDuckDb(_options.TargetEngine))
+        {
+            BindDuckDbParameters(command, parameterSet);
+        }
+        else
+        {
+            BindParameters((NpgsqlCommand)command, parameterSet);
+        }
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -352,7 +360,7 @@ internal sealed partial class ControlledWorkloadRunner
 
     private async Task<BackgroundOptimizerResult> RunBackgroundOptimizerAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         string templateFingerprint,
         string baselineSql,
         IReadOnlyList<ParameterSet> searchParameterSets,
@@ -474,7 +482,7 @@ internal sealed partial class ControlledWorkloadRunner
 
     private async Task<BackgroundOptimizerResult> RunBudgetedMeasurementAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         string templateFingerprint,
         string baselineSql,
         IReadOnlyList<ParameterSet> searchParameterSets,

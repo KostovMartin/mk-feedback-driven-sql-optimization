@@ -1,0 +1,18 @@
+[
+  {
+    "query_file": "q01.sql",
+    "parameter_file": "q01_search_params.json",
+    "held_out_parameter_file": null,
+    "expected_candidate_source_detail": "seeded:duckdb-equivalence-smoke",
+    "workload_label": "tpch_q01_seeded_duckdb",
+    "workload_description": "q01 seeded equivalent rewrite validated and benchmarked on the DuckDB target."
+  },
+  {
+    "query_file": "q06.sql",
+    "parameter_file": "q06_search_params.json",
+    "held_out_parameter_file": null,
+    "expected_candidate_source_detail": "seeded:duckdb-equivalence-smoke",
+    "workload_label": "tpch_q06_seeded_duckdb",
+    "workload_description": "q06 seeded equivalent rewrite validated and benchmarked on the DuckDB target."
+  }
+]

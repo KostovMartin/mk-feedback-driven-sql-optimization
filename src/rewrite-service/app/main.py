@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 
-import psycopg
 from fastapi import FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
@@ -20,6 +19,7 @@ from app.api.models import (
     RejectedCandidate,
 )
 from app.config import settings
+from app.engine import connect_target
 from app.llm.client import OllamaModelClient
 from app.llm.generator import apply_llm_candidates
 from app.parser.sql_parser import parse_and_analyze
@@ -125,7 +125,9 @@ def build_candidate_endpoint(request: BuildCandidateRequest) -> CandidateRespons
 def validate_equivalence_endpoint(request: EquivalenceRequest) -> EquivalenceResponse:
     REQUESTS.labels("validate-equivalence").inc()
     with LATENCY.labels("validate-equivalence").time():
-        return validate_equivalence(settings.target_db_connection, request)
+        return validate_equivalence(
+            settings.target_db_connection, request, engine=settings.target_engine
+        )
 
 
 @app.get("/health")
@@ -135,7 +137,7 @@ def health() -> dict[str, object]:
     ollama_connected = False
     try:
         with (
-            psycopg.connect(settings.target_db_connection, connect_timeout=2) as connection,
+            connect_target(settings.target_db_connection, settings.target_engine) as connection,
             connection.cursor() as cursor,
         ):
             cursor.execute("SELECT 1")

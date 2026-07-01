@@ -1,0 +1,47 @@
+# DuckDB target-engine override for the JOB/IMDB corpus.
+#
+# Layer AFTER the base + job-imdb compose files:
+#   docker compose -f docker-compose.yml -f docker-compose.job-imdb.yml -f docker-compose.duckdb-jobimdb.yml ...
+# (scripts/lib/run-job-imdb-evaluation.ps1 -Engine duckdb wires this automatically.)
+#
+# The data-loader still populates the PostgreSQL target-db from the IMDB CSVs; the imdb-duckdb-loader
+# then copies that loaded database into an embedded read-only DuckDB file (via DuckDB's postgres
+# extension), which the rewrite-service and workload-runner open read-only. Metadata store stays
+# PostgreSQL.
+services:
+  imdb-duckdb-loader:
+    build:
+      context: ./tpch-generator
+      args:
+        DUCKDB_VERSION: "${DUCKDB_VERSION:-1.5.2}"
+    entrypoint: ["python", "/usr/local/bin/build_imdb_duckdb_from_postgres.py"]
+    environment:
+      TARGET_DB_HOST: target-db
+      TARGET_DB_PORT: "5432"
+      TARGET_DB_NAME: tpch
+      TARGET_DB_USER: postgres
+      TARGET_DB_PASSWORD: postgres
+      DUCKDB_TARGET_PATH: /data/imdb.duckdb
+      TPCH_FORCE_GENERATE: "${TPCH_FORCE_GENERATE:-false}"
+    volumes:
+      - duckdb-data:/data
+    depends_on:
+      target-db:
+        condition: service_healthy
+
+  rewrite-service:
+    environment:
+      TARGET_ENGINE: duckdb
+      TARGET_DB_CONNECTION: /data/imdb.duckdb
+    volumes:
+      - duckdb-data:/data:ro
+
+  workload-runner:
+    environment:
+      TARGET_ENGINE: duckdb
+      TARGET_DB_CONNECTION: /data/imdb.duckdb
+    volumes:
+      - duckdb-data:/data:ro
+
+volumes:
+  duckdb-data:

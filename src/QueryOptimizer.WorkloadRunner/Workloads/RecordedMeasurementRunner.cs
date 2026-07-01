@@ -22,7 +22,7 @@ internal sealed partial class ControlledWorkloadRunner
             ?? throw new InvalidOperationException($"No entries found in {_options.RecordedCandidatesFile}.");
 
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
-        await using var targetConnection = await OpenWithRetryAsync(_options.TargetDbConnection, cancellationToken);
+        await using var targetConnection = await TargetConnections.OpenTargetAsync(_options.TargetEngine, _options.TargetDbConnection, cancellationToken);
 
         // FIX 6: pre-scan all entries and throw on duplicate (QueryFile, canonical candidate hash) pairs
         var seenKeys = new Dictionary<(string QueryFile, string CanonicalHash), int>();

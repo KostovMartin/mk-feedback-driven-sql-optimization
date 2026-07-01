@@ -1,6 +1,8 @@
 param(
     [ValidateSet("baseline", "rule", "llm", "mixed")]
     [string] $CandidateSource = "mixed",
+    [ValidateSet("postgres", "duckdb")]
+    [string] $Engine = "postgres",
     [string] $Model = "",
     [string] $RunId = "",
     [string] $QuerySourcePath = "queries\job-imdb",
@@ -15,7 +17,10 @@ param(
     [string] $ExternalPowerCsv = "",
     [switch] $ReuseTargetDatabase,
     [switch] $CleanTargetDatabase,
-    [switch] $SkipAnalysis
+    [switch] $SkipAnalysis,
+    # Write the experiment-artifacts/<run-id>-raw-run-data.zip bundle after analysis (defaults off
+    # for the Invoke-*MainRun wrapper, which bundles separately; direct/detached runs pass it).
+    [switch] $Bundle
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,7 +49,9 @@ if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
 
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-    $RunId = "job-imdb-$CandidateSource-$stamp"
+    # PostgreSQL (default) keeps the historical run-id shape; DuckDB tags the engine.
+    $enginePart = if ($Engine -eq "duckdb") { "duckdb-" } else { "" }
+    $RunId = "job-imdb-$CandidateSource-$enginePart$stamp"
 }
 
 if ($CandidateSource -in @("llm", "mixed") -and [string]::IsNullOrWhiteSpace($Model)) {
@@ -185,7 +192,10 @@ $env:JOB_IMDB_RESULTS_HOST_PATH = $resolvedOutputRoot
 $env:JOB_IMDB_WORKLOAD_HOST_PATH = $resolvedWorkloadRoot
 $env:JOB_IMDB_OPTIMIZER_PROFILE = "job-imdb"
 $env:JOB_IMDB_RUN_HELD_OUT_EVALUATION = if ($CandidateSource -eq "baseline") { "false" } else { "true" }
-$env:JOB_IMDB_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:JOB_IMDB_BENCHMARK_ITERATIONS)) { "1" } else { $env:JOB_IMDB_BENCHMARK_ITERATIONS }
+# DuckDB defaults to more benchmark iterations than PostgreSQL so the per-pair median ignores
+# cold-cache outliers on the embedded IMDB file, reaching PostgreSQL-comparable candidate CV.
+# JOB queries are heavy, so this is the dominant knob for stable measurement. Gates unchanged.
+$env:JOB_IMDB_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:JOB_IMDB_BENCHMARK_ITERATIONS)) { if ($Engine -eq "duckdb") { "5" } else { "1" } } else { $env:JOB_IMDB_BENCHMARK_ITERATIONS }
 $env:JOB_IMDB_MIN_PROMOTION_PAIRS = if ([string]::IsNullOrWhiteSpace($env:JOB_IMDB_MIN_PROMOTION_PAIRS)) { "30" } else { $env:JOB_IMDB_MIN_PROMOTION_PAIRS }
 $env:JOB_IMDB_VALIDATION_PARAMETER_SET_LIMIT = if ([string]::IsNullOrWhiteSpace($env:JOB_IMDB_VALIDATION_PARAMETER_SET_LIMIT)) { "1" } else { $env:JOB_IMDB_VALIDATION_PARAMETER_SET_LIMIT }
 $env:JOB_IMDB_CAPTURE_EXPLAIN_PLANS = if ([string]::IsNullOrWhiteSpace($env:JOB_IMDB_CAPTURE_EXPLAIN_PLANS)) { "true" } else { $env:JOB_IMDB_CAPTURE_EXPLAIN_PLANS }
@@ -245,6 +255,10 @@ foreach ($profile in $composeProfiles) {
     $compose += @("--profile", $profile)
 }
 $compose += @("-f", "docker-compose.yml", "-f", "docker-compose.job-imdb.yml")
+if ($Engine -eq "duckdb") {
+    # Target becomes an embedded read-only DuckDB IMDB file copied from the PostgreSQL target.
+    $compose += @("-f", "docker-compose.duckdb-jobimdb.yml")
+}
 if ($Monitoring) {
     $compose += @("-f", "docker-compose.monitoring.yml")
 }
@@ -292,6 +306,11 @@ function Reset-ComposeMetadataDataVolume {
     Remove-DockerVolumeIfExists -Name "${projectName}_metadata-db-data"
 }
 
+function Reset-ComposeDuckdbDataVolume {
+    $projectName = Get-ComposeProjectName
+    Remove-DockerVolumeIfExists -Name "${projectName}_duckdb-data"
+}
+
 function Reset-ComposeDataVolumes {
     Reset-ComposeTargetDataVolume
     Reset-ComposeMetadataDataVolume
@@ -331,6 +350,10 @@ Reset-ComposeMetadataDataVolume
 if (-not $reuseTargetDatabaseEffective) {
     Reset-ComposeTargetDataVolume
 }
+if ($Engine -eq "duckdb") {
+    # Always rebuild the DuckDB target so it reflects the current PostgreSQL IMDB load.
+    Reset-ComposeDuckdbDataVolume
+}
 
 $previousJobImdbSkipTargetLoad = $env:JOB_IMDB_SKIP_TARGET_LOAD
 $env:JOB_IMDB_SKIP_TARGET_LOAD = "false"
@@ -367,6 +390,10 @@ try {
     }
 
     Invoke-DockerCompose run --rm data-loader
+    if ($Engine -eq "duckdb") {
+        # Copy the loaded PostgreSQL IMDB target into the embedded read-only DuckDB target.
+        Invoke-DockerCompose run --rm imdb-duckdb-loader
+    }
     Invoke-DockerCompose up -d --wait rewrite-service
     Invoke-DockerCompose run --rm --no-deps workload-runner
     Invoke-DockerCompose run --rm job-imdb-results-exporter
@@ -480,6 +507,12 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "JOB/IMDB post-hoc analysis failed with exit code $LASTEXITCODE."
         }
+    }
+
+    if ($Bundle) {
+        Import-Module (Join-Path $PSScriptRoot "ExperimentRun.psm1") -Force
+        $bundleModel = if ([string]::IsNullOrWhiteSpace($Model)) { $CandidateSource } else { $Model }
+        New-RawRunDataBundle -RunId $RunId -ExportDirectory $exportDirectory -Corpus "job-imdb" -Model $bundleModel
     }
 
     Write-Host "JOB/IMDB evaluation exports written to $exportDirectory"

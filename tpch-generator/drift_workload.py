@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Drift corpus for the controlled drift experiment (IJOCTA publication 02).
+"""Drift corpus for the controlled drift experiment.
 
 Family "c": >= 9 comma-joined relations; the family-C alternate-order rewrite is
 plan-locked toward a probe into a purpose-built lineitem index. Family "e": derived-table

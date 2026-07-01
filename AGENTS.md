@@ -28,6 +28,7 @@ Use the specs to preserve the intended architecture:
 - Rules and local LLMs are candidate generators only. They do not establish semantic correctness.
 - Candidates must pass validation and benchmark gates before promotion.
 - Held-out measurement remains separate from search and promotion data.
+- The target database engine sits behind a small seam: PostgreSQL is the default, and DuckDB is an optional second target selected per run (`-Engine duckdb`), used for cross-engine generality experiments.
 
 If code behavior changes, update relevant specs and tests when practical. If a requested feature is not implemented, place it under future work instead of implying it exists.
 
@@ -67,7 +68,7 @@ Run expensive Docker/Ollama benchmark commands only when the task requires exper
 ## Research Guardrails
 
 - Scope is read-only `SELECT` queries in a restricted safe fragment.
-- PostgreSQL is the reported target database engine.
+- PostgreSQL is the default and primary reported target database engine; DuckDB is available as a selectable second target (`-Engine duckdb`) for cross-engine generality experiments.
 - Workloads are controlled and file-based, not production query interception.
 - Empirical result-set comparison is evidence for the configured data and parameters, not universal SQL equivalence.
 - Promotion requires repeated paired evidence, not a single faster execution.

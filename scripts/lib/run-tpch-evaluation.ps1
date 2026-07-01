@@ -1,6 +1,8 @@
 param(
     [ValidateSet("baseline", "rule", "llm", "mixed")]
     [string] $CandidateSource = "mixed",
+    [ValidateSet("postgres", "duckdb")]
+    [string] $Engine = "postgres",
     [string] $ScaleFactor = "1",
     [string] $Model = "",
     [string] $RunId = "",
@@ -11,7 +13,11 @@ param(
     [switch] $Monitoring,
     [switch] $GpuMonitoring,
     [string] $ExternalPowerCsv = "",
-    [switch] $SkipAnalysis
+    [switch] $SkipAnalysis,
+    # Write the experiment-artifacts/<run-id>-raw-run-data.zip bundle after analysis. The
+    # Invoke-*MainRun wrapper bundles separately, so this defaults off there (no double bundle);
+    # direct/detached DuckDB invocations pass it so the public artifact is produced automatically.
+    [switch] $Bundle
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +41,10 @@ if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
 
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-    $RunId = "tpch-sf$ScaleFactor-$CandidateSource-$stamp"
+    # PostgreSQL (default) keeps the historical run-id shape; DuckDB tags the engine so its
+    # artefacts are distinguishable from the PostgreSQL set.
+    $enginePart = if ($Engine -eq "duckdb") { "duckdb-" } else { "" }
+    $RunId = "tpch-sf$ScaleFactor-$CandidateSource-$enginePart$stamp"
 }
 
 if ($CandidateSource -in @("llm", "mixed") -and [string]::IsNullOrWhiteSpace($Model)) {
@@ -92,7 +101,10 @@ $env:TPCH_RESULTS_HOST_PATH = $resolvedOutputRoot
 $env:TPCH_QUERIES_PATH = "/app/tpch/queries-parameterized"
 $env:TPCH_PARAMETERS_PATH = "/app/tpch/parameters-parameterized"
 $env:TPCH_RUN_HELD_OUT_EVALUATION = if ($CandidateSource -eq "baseline") { "false" } else { "true" }
-$env:TPCH_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:TPCH_BENCHMARK_ITERATIONS)) { "1" } else { $env:TPCH_BENCHMARK_ITERATIONS }
+# DuckDB's parallel, file-backed execution has higher single-shot timing variance (cold/warm
+# cache on the embedded file), so it defaults to more benchmark iterations to reach the same
+# measurement stability (candidate CV) PostgreSQL gets at 1 iteration. Gates are unchanged.
+$env:TPCH_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:TPCH_BENCHMARK_ITERATIONS)) { if ($Engine -eq "duckdb") { "5" } else { "1" } } else { $env:TPCH_BENCHMARK_ITERATIONS }
 $env:TPCH_MIN_PROMOTION_PAIRS = if ([string]::IsNullOrWhiteSpace($env:TPCH_MIN_PROMOTION_PAIRS)) { "30" } else { $env:TPCH_MIN_PROMOTION_PAIRS }
 $env:TPCH_VALIDATION_PARAMETER_SET_LIMIT = if ([string]::IsNullOrWhiteSpace($env:TPCH_VALIDATION_PARAMETER_SET_LIMIT)) { "3" } else { $env:TPCH_VALIDATION_PARAMETER_SET_LIMIT }
 $env:TPCH_CAPTURE_EXPLAIN_PLANS = if ([string]::IsNullOrWhiteSpace($env:TPCH_CAPTURE_EXPLAIN_PLANS)) { "true" } else { $env:TPCH_CAPTURE_EXPLAIN_PLANS }
@@ -151,6 +163,10 @@ foreach ($profile in $composeProfiles) {
     $compose += @("--profile", $profile)
 }
 $compose += @("-f", "docker-compose.yml", "-f", "docker-compose.tpch.yml")
+if ($Engine -eq "duckdb") {
+    # Target becomes the embedded read-only DuckDB file; metadata store stays PostgreSQL.
+    $compose += @("-f", "docker-compose.duckdb.yml")
+}
 if ($Monitoring) {
     $compose += @("-f", "docker-compose.monitoring.yml")
 }
@@ -192,6 +208,9 @@ function Reset-ComposeDataVolumes {
     $projectName = Get-ComposeProjectName
     Remove-DockerVolumeIfExists -Name "${projectName}_target-db-data"
     Remove-DockerVolumeIfExists -Name "${projectName}_metadata-db-data"
+    if ($Engine -eq "duckdb") {
+        Remove-DockerVolumeIfExists -Name "${projectName}_duckdb-data"
+    }
 }
 
 Set-ExperimentHostMetadata
@@ -229,6 +248,10 @@ try {
     }
 
     Invoke-DockerCompose run --rm data-loader
+    if ($Engine -eq "duckdb") {
+        # Build the embedded read-only DuckDB target before any service opens it.
+        Invoke-DockerCompose run --rm duckdb-loader
+    }
     if ($WorkloadLimit -gt 0 -or $SearchParameterLimit -gt 0 -or $HeldOutParameterLimit -gt 0) {
         $scaleRoot = (Resolve-Path -LiteralPath ".\benchmark-data\tpch\sf$ScaleFactor").Path
         $manifestFileName = ($env:TPCH_WORKLOAD_MANIFEST_FILE -split "/")[-1]
@@ -327,6 +350,12 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "TPC-H post-hoc analysis failed with exit code $LASTEXITCODE."
         }
+    }
+
+    if ($Bundle) {
+        Import-Module (Join-Path $PSScriptRoot "ExperimentRun.psm1") -Force
+        $bundleModel = if ([string]::IsNullOrWhiteSpace($Model)) { $CandidateSource } else { $Model }
+        New-RawRunDataBundle -RunId $RunId -ExportDirectory $exportDirectory -Corpus "tpch" -Model $bundleModel
     }
 
     Write-Host "TPC-H evaluation exports written to $exportDirectory"

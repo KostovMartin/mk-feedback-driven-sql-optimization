@@ -1,6 +1,6 @@
-# IJOCTA Publication 02 — Round-2 Review Close-Out Results
+# Round-2 Review Close-Out Results
 
-Curated, reader-facing results for the artifact-dependent items of the 2026-06-14 panel decision
+Curated, reader-facing results for the artifact-dependent items of the 2026-06-14 review decision
 (Major Revision) on *State-Based Selection of SQL Rewrite Candidates under Equivalence and
 Activation Constraints*. Each section maps to a required review item and states the verbatim values
 the manuscript cites. All values are from recorded runs or deterministic post-hoc analysis of them;
@@ -226,7 +226,7 @@ robust reformulations.
 | A4 | DA | Stateless one-shot filter confirms **6 of 7** the lifecycle confirms (misses 9c, a pooled +19.94% activation); persistence also enables the drift demotion chain + cross-phase/run accumulation. |
 | B1 | R6 | Forgone proportion pooled over 3 seeds (424242, 20260614, 20260615): **6 / 49 unique = 12.2%, 95% Wilson [5.7%, 24.2%]** (vs single-seed 2/19 = 10.5%, [2.9%, 31.4%]). |
 | B2 | R5+ | Of the explicit-join confirmations, **6 of 9 confirmed at collapse limit 8** (same-harness control) → **0 of 9 at limit 12**; median improvement 16.94% → 6.07%, median CV 0.16 → 1.56. The lifecycle withholds all 9 at the raised limit. |
-| C1 | R1 | **Formal gate framed as future work** — it does not change the lifecycle claims. R1 is resolved by the panel's compress/design-only route: sharpen the delivered lifecycle contribution and mark the formal-gate material design-only. No `PROVEN_EQ` is claimed; the adversarial gate's sound `PROVEN_NEQ` (see `adversarial-equivalence-gate-results.md`) is future-work evidence only. |
+| C1 | R1 | **Formal gate framed as future work** — it does not change the lifecycle claims. R1 is resolved by the reviewers' compress/design-only route: sharpen the delivered lifecycle contribution and mark the formal-gate material design-only. No `PROVEN_EQ` is claimed; the adversarial gate's sound `PROVEN_NEQ` (see `adversarial-equivalence-gate-results.md`) is future-work evidence only. |
 
 **Provenance:** A1–A4 are deterministic post-hoc analyses (`scripts/analysis/`). B1's two new seeds
 were salvaged from the metadata DB after the post-runner hang (measurement completed; no bundle).

@@ -52,7 +52,8 @@ internal sealed record RunnerOptions(
     string HostTotalMemoryBytes,
     string HostOsDescription,
     string DockerVersion,
-    string DockerComposeVersion)
+    string DockerComposeVersion,
+    string TargetEngine)
 {
     public static RunnerOptions FromEnvironment()
     {
@@ -113,7 +114,8 @@ internal sealed record RunnerOptions(
             Optional("HOST_TOTAL_MEMORY_BYTES"),
             Optional("HOST_OS_DESCRIPTION"),
             Optional("DOCKER_VERSION"),
-            Optional("DOCKER_COMPOSE_VERSION"));
+            Optional("DOCKER_COMPOSE_VERSION"),
+            (Environment.GetEnvironmentVariable("TARGET_ENGINE") ?? "postgres").Trim().ToLowerInvariant());
     }
 
     private static string Required(string name)

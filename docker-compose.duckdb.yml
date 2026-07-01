@@ -1,0 +1,41 @@
+# DuckDB target-engine override.
+#
+# Layer this AFTER the base + benchmark compose files:
+#   docker compose -f docker-compose.yml -f docker-compose.tpch.yml -f docker-compose.duckdb.yml ...
+# (scripts/run-main-run.ps1 -Engine duckdb wires this automatically.)
+#
+# The target database being optimized becomes an embedded, read-only DuckDB file built once by the
+# duckdb-loader and mounted read-only into both the rewrite-service and the workload-runner. The
+# optimizer's metadata store stays PostgreSQL (metadata-db, unchanged). There is no DuckDB server.
+services:
+  duckdb-loader:
+    build:
+      context: ./tpch-generator
+      args:
+        DUCKDB_VERSION: "${DUCKDB_VERSION:-1.5.2}"
+    entrypoint: ["python", "/usr/local/bin/build_duckdb_target.py"]
+    environment:
+      TPCH_SCALE_FACTOR: "${TPCH_SCALE_FACTOR:-1}"
+      DUCKDB_TARGET_PATH: /data/tpch.duckdb
+      TPCH_FORCE_GENERATE: "${TPCH_FORCE_GENERATE:-false}"
+    volumes:
+      - duckdb-data:/data
+
+  rewrite-service:
+    environment:
+      TARGET_ENGINE: duckdb
+      TARGET_DB_CONNECTION: /data/tpch.duckdb
+    volumes:
+      - duckdb-data:/data:ro
+
+  workload-runner:
+    environment:
+      TARGET_ENGINE: duckdb
+      TARGET_DB_CONNECTION: /data/tpch.duckdb
+    volumes:
+      - duckdb-data:/data:ro
+      # Seeded equivalent rewrites used by the optional equivalence phase of run-duckdb-smoke.ps1.
+      - ./scripts/duckdb-validation:/app/duckdb-validation:ro
+
+volumes:
+  duckdb-data:

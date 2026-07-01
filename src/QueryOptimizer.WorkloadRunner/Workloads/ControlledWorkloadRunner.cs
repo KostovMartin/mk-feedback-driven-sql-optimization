@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Npgsql;
@@ -42,7 +43,7 @@ internal sealed partial class ControlledWorkloadRunner
         var workloadItems = await LoadWorkloadItemsAsync(cancellationToken);
 
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
-        await using var targetConnection = await OpenWithRetryAsync(_options.TargetDbConnection, cancellationToken);
+        await using var targetConnection = await TargetConnections.OpenTargetAsync(_options.TargetEngine, _options.TargetDbConnection, cancellationToken);
 
         var completed = 0;
         var failed = 0;
@@ -69,7 +70,7 @@ internal sealed partial class ControlledWorkloadRunner
 
     private async Task<WorkloadCaseResult> RunTemplateAsync(
         NpgsqlConnection metadataConnection,
-        NpgsqlConnection targetConnection,
+        DbConnection targetConnection,
         WorkloadItem workloadItem,
         CancellationToken cancellationToken)
     {
@@ -124,7 +125,7 @@ internal sealed partial class ControlledWorkloadRunner
             await UpsertTemplateAsync(metadataConnection, templateFingerprint, normalizedSql, parse.TablesReferenced, cancellationToken);
 
             stage = "schema_context";
-            var schemaContext = await LoadSchemaContextAsync(targetConnection, parse.TablesReferenced, cancellationToken);
+            var schemaContext = await LoadSchemaContextAsync(targetConnection, _options.TargetEngine, parse.TablesReferenced, cancellationToken);
 
             invocationId = Guid.NewGuid();
             await InsertInvocationAsync(

@@ -1,6 +1,8 @@
 param(
     [ValidateSet("baseline", "rule", "llm", "mixed")]
     [string] $CandidateSource = "mixed",
+    [ValidateSet("postgres", "duckdb")]
+    [string] $Engine = "postgres",
     [string] $ScaleFactor = "1",
     [string] $Model = "",
     [string] $RunId = "",
@@ -11,7 +13,10 @@ param(
     [switch] $Monitoring,
     [switch] $GpuMonitoring,
     [string] $ExternalPowerCsv = "",
-    [switch] $SkipAnalysis
+    [switch] $SkipAnalysis,
+    # Write the experiment-artifacts/<run-id>-raw-run-data.zip bundle after analysis (defaults off
+    # for the Invoke-*MainRun wrapper, which bundles separately; direct/detached runs pass it).
+    [switch] $Bundle
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,7 +40,9 @@ if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
 
 if ([string]::IsNullOrWhiteSpace($RunId)) {
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-    $RunId = "real-world-sf$ScaleFactor-$CandidateSource-$stamp"
+    # PostgreSQL (default) keeps the historical run-id shape; DuckDB tags the engine.
+    $enginePart = if ($Engine -eq "duckdb") { "duckdb-" } else { "" }
+    $RunId = "real-world-sf$ScaleFactor-$CandidateSource-$enginePart$stamp"
 }
 
 if ($CandidateSource -in @("llm", "mixed") -and [string]::IsNullOrWhiteSpace($Model)) {
@@ -93,7 +100,9 @@ $env:TPCH_QUERIES_PATH = "/app/tpch/real-world/queries"
 $env:TPCH_PARAMETERS_PATH = "/app/tpch/real-world/parameters"
 $env:TPCH_OPTIMIZER_PROFILE = "real-world-tpch"
 $env:TPCH_RUN_HELD_OUT_EVALUATION = if ($CandidateSource -eq "baseline") { "false" } else { "true" }
-$env:TPCH_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:TPCH_BENCHMARK_ITERATIONS)) { "1" } else { $env:TPCH_BENCHMARK_ITERATIONS }
+# DuckDB defaults to more benchmark iterations than PostgreSQL to reach comparable measurement
+# stability (its parallel, file-backed execution has higher single-shot variance). Gates unchanged.
+$env:TPCH_BENCHMARK_ITERATIONS = if ([string]::IsNullOrWhiteSpace($env:TPCH_BENCHMARK_ITERATIONS)) { if ($Engine -eq "duckdb") { "5" } else { "1" } } else { $env:TPCH_BENCHMARK_ITERATIONS }
 $env:TPCH_MIN_PROMOTION_PAIRS = if ([string]::IsNullOrWhiteSpace($env:TPCH_MIN_PROMOTION_PAIRS)) { "30" } else { $env:TPCH_MIN_PROMOTION_PAIRS }
 $env:TPCH_VALIDATION_PARAMETER_SET_LIMIT = if ([string]::IsNullOrWhiteSpace($env:TPCH_VALIDATION_PARAMETER_SET_LIMIT)) { "3" } else { $env:TPCH_VALIDATION_PARAMETER_SET_LIMIT }
 $env:TPCH_CAPTURE_EXPLAIN_PLANS = if ([string]::IsNullOrWhiteSpace($env:TPCH_CAPTURE_EXPLAIN_PLANS)) { "true" } else { $env:TPCH_CAPTURE_EXPLAIN_PLANS }
@@ -153,6 +162,10 @@ foreach ($profile in $composeProfiles) {
     $compose += @("--profile", $profile)
 }
 $compose += @("-f", "docker-compose.yml", "-f", "docker-compose.tpch.yml")
+if ($Engine -eq "duckdb") {
+    # Real-world runs against the TPC-H schema/data, so it reuses the same DuckDB target file.
+    $compose += @("-f", "docker-compose.duckdb.yml")
+}
 if ($Monitoring) {
     $compose += @("-f", "docker-compose.monitoring.yml")
 }
@@ -194,6 +207,9 @@ function Reset-ComposeDataVolumes {
     $projectName = Get-ComposeProjectName
     Remove-DockerVolumeIfExists -Name "${projectName}_target-db-data"
     Remove-DockerVolumeIfExists -Name "${projectName}_metadata-db-data"
+    if ($Engine -eq "duckdb") {
+        Remove-DockerVolumeIfExists -Name "${projectName}_duckdb-data"
+    }
 }
 
 Set-ExperimentHostMetadata
@@ -231,6 +247,10 @@ try {
     }
 
     Invoke-DockerCompose run --rm data-loader
+    if ($Engine -eq "duckdb") {
+        # Build the embedded read-only DuckDB TPC-H target (real-world reuses the TPC-H data).
+        Invoke-DockerCompose run --rm duckdb-loader
+    }
     if ($WorkloadLimit -gt 0 -or $SearchParameterLimit -gt 0 -or $HeldOutParameterLimit -gt 0) {
         $realWorldRoot = (Resolve-Path -LiteralPath ".\benchmark-data\tpch\sf$ScaleFactor\real-world").Path
         $manifestFileName = ($env:TPCH_WORKLOAD_MANIFEST_FILE -split "/")[-1]
@@ -331,6 +351,12 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Real-world post-hoc analysis failed with exit code $LASTEXITCODE."
         }
+    }
+
+    if ($Bundle) {
+        Import-Module (Join-Path $PSScriptRoot "ExperimentRun.psm1") -Force
+        $bundleModel = if ([string]::IsNullOrWhiteSpace($Model)) { $CandidateSource } else { $Model }
+        New-RawRunDataBundle -RunId $RunId -ExportDirectory $exportDirectory -Corpus "real-world" -Model $bundleModel
     }
 
     Write-Host "Real-world evaluation exports written to $exportDirectory"

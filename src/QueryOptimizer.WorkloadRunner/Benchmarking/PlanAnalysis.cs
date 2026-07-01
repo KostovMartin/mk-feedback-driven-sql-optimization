@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json;
 using Npgsql;
 
@@ -6,13 +7,20 @@ namespace QueryOptimizer.WorkloadRunner;
 internal sealed partial class ControlledWorkloadRunner
 {
     private async Task<QueryMeasurement> AttachExplainPlanAsync(
-        NpgsqlConnection connection,
+        DbConnection connection,
         string sql,
         ParameterSet parameterSet,
         QueryMeasurement measurement,
         CancellationToken cancellationToken)
     {
-        var plan = await CaptureExplainPlanAsync(connection, sql, parameterSet, cancellationToken);
+        if (connection is not NpgsqlConnection npgsqlConnection)
+        {
+            // EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) is PostgreSQL-specific; non-Postgres targets
+            // carry wall-clock timing only (plan metrics remain null).
+            return measurement;
+        }
+
+        var plan = await CaptureExplainPlanAsync(npgsqlConnection, sql, parameterSet, cancellationToken);
         return measurement with
         {
             PlanningTimeMs = plan?.PlanningTimeMs,

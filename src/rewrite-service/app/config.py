@@ -7,6 +7,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Settings:
     target_db_connection: str
+    target_engine: str
     enable_rules: bool
     enable_llm: bool
     model_provider: str
@@ -32,6 +33,7 @@ settings = Settings(
         "TARGET_DB_CONNECTION",
         "postgresql://postgres:postgres@localhost:5432/tpch",
     ),
+    target_engine=os.environ.get("TARGET_ENGINE", "postgres").lower(),
     enable_rules=_bool_env("ENABLE_RULES", True),
     enable_llm=_bool_env("ENABLE_LLM", False),
     model_provider=os.environ.get("MODEL_PROVIDER", "ollama"),

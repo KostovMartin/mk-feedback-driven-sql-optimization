@@ -17,6 +17,12 @@ from app.api.models import (
     EquivalenceResponse,
     ParameterSet,
 )
+from app.engine import (
+    Dialect,
+    connect_target,
+    dialect_for,
+    supports_adversarial_gate,
+)
 
 _PARAMETER_RE = re.compile(r"\$(\d+)")
 
@@ -37,11 +43,13 @@ class QueryResult:
 def validate_equivalence(
     connection_string: str,
     request: EquivalenceRequest,
+    engine: str = "postgres",
 ) -> EquivalenceResponse:
     checks: list[EquivalenceCheckResponse] = []
     aggregate_mismatch: dict[str, Any] | None = None
+    dialect = dialect_for(engine)
 
-    gate_result = _maybe_run_adversarial_gate(connection_string, request)
+    gate_result = _maybe_run_adversarial_gate(connection_string, request, engine)
     if gate_result is not None and gate_result.status == "PROVEN_NEQ":
         return EquivalenceResponse(
             request_id=request.request_id,
@@ -55,18 +63,18 @@ def validate_equivalence(
             adversarial_result=gate_result,
         )
 
-    with psycopg.connect(connection_string, autocommit=True) as connection:
-        connection.execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        transaction_open = True
+    with connect_target(connection_string, engine) as connection:
+        transaction_open = dialect.begin_read_only(connection)
         try:
             for parameter_set in request.parameter_sets:
-                check = _compare_for_parameter_set(connection, request, parameter_set)
+                check = _compare_for_parameter_set(connection, request, parameter_set, dialect)
                 checks.append(check)
                 if not check.passed and aggregate_mismatch is None:
                     aggregate_mismatch = check.mismatch_detail
                 if _is_query_execution_error(check):
-                    connection.execute("ROLLBACK")
-                    transaction_open = False
+                    if transaction_open:
+                        connection.execute("ROLLBACK")
+                        transaction_open = False
                     break
             if transaction_open:
                 connection.execute("COMMIT")
@@ -90,10 +98,14 @@ def validate_equivalence(
 
 
 def _maybe_run_adversarial_gate(
-    connection_string: str, request: EquivalenceRequest
+    connection_string: str, request: EquivalenceRequest, engine: str = "postgres"
 ) -> AdversarialGateResult | None:
     config = request.config.adversarial
     if not config.enabled or not request.schema_context:
+        return None
+    if not supports_adversarial_gate(engine):
+        # The gate's temp-table shadowing + savepoints are PostgreSQL-specific; on other
+        # engines it is unavailable and the empirical row-comparison is the validation path.
         return None
     from app.validation.formal_fragment import classify_fragment
     from app.validation.schema_slice import UnsupportedSchema, build_schema_slice
@@ -180,16 +192,20 @@ def _referenced_tables(sql: str) -> set[str]:
 
 
 def _compare_for_parameter_set(
-    connection: psycopg.Connection[Any],
+    connection: Any,
     request: EquivalenceRequest,
     parameter_set: ParameterSet,
+    dialect: Dialect | None = None,
 ) -> EquivalenceCheckResponse:
+    if dialect is None:
+        dialect = dialect_for("postgres")
     try:
         original = _run_query(
             connection,
             request.original_sql,
             parameter_set,
             request.config.timeout_ms,
+            dialect,
         )
     except Exception as exc:
         return _query_execution_error_check(parameter_set, "original", exc)
@@ -200,6 +216,7 @@ def _compare_for_parameter_set(
             request.candidate_sql,
             parameter_set,
             request.config.timeout_ms,
+            dialect,
         )
     except Exception as exc:
         return _query_execution_error_check(parameter_set, "candidate", exc, original)
@@ -302,23 +319,27 @@ def _is_query_execution_error(check: EquivalenceCheckResponse) -> bool:
 
 
 def _run_query(
-    connection: psycopg.Connection[Any],
+    connection: Any,
     sql: str,
     parameter_set: ParameterSet,
     timeout_ms: int,
+    dialect: Dialect | None = None,
 ) -> QueryResult:
-    converted_sql, values = _bind_sql(sql, parameter_set)
+    if dialect is None:
+        dialect = dialect_for("postgres")
+    triples = [(p.position, p.type, p.value) for p in parameter_set.parameters]
+    converted_sql, values = dialect.bind(sql, triples)
     started = time.perf_counter()
     with connection.cursor() as cursor:
-        cursor.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+        dialect.set_statement_timeout(cursor, timeout_ms)
         if values:
             cursor.execute(converted_sql, values)
         else:
             cursor.execute(converted_sql)
         rows = cursor.fetchall()
         columns = [
-            ColumnShape(name=column.name, type_code=str(column.type_code))
-            for column in (cursor.description or [])
+            ColumnShape(name=shape.name, type_code=shape.type_code)
+            for shape in dialect.describe(cursor)
         ]
     elapsed_ms = (time.perf_counter() - started) * 1000
     return QueryResult(
