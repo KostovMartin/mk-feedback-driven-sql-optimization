@@ -30,6 +30,8 @@ services:
         condition: service_healthy
 
   rewrite-service:
+    cpus: "4.00"
+    mem_limit: "8g"
     environment:
       TARGET_ENGINE: duckdb
       TARGET_DB_CONNECTION: /data/imdb.duckdb
@@ -37,6 +39,8 @@ services:
       - duckdb-data:/data:ro
 
   workload-runner:
+    cpus: "4.00"
+    mem_limit: "8g"
     environment:
       TARGET_ENGINE: duckdb
       TARGET_DB_CONNECTION: /data/imdb.duckdb

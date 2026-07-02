@@ -33,6 +33,8 @@ flowchart LR
 
 See [Implementation and Experiment Specification](specs/02-implementation-and-experiment-spec.md) for the detailed run flow.
 
+**Split-host execution (optional).** The stack can run on a remote Docker host (for example via a `docker context`) while only Ollama runs on a separate GPU machine: set `OLLAMA_URL` to the GPU host's endpoint. Benchmark timings stay valid because the model is used only for candidate generation, never during paired measurement.
+
 ## Specifications
 
 - [Research Idea: Feedback-Driven SQL Rewrite Search](specs/00-research-idea.md)

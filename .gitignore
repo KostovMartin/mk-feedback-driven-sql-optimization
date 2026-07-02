@@ -97,6 +97,7 @@ target-db-data/
 docker-compose.override.yml
 compose.override.yml
 *.dockerbuild
+.remote-data/
 
 # Benchmark datasets and generated workloads
 data/

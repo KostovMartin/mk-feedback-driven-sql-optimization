@@ -1,6 +1,6 @@
 ﻿# Controlled Post-Hoc Analysis
 
-Input directory: `D:\mk-feedback-driven-sql-optimization\experiment-runs\job-imdb-evaluation\job-imdb-mixed-duckdb-20260630-161415`
+Input directory: `experiment-runs/job-imdb-evaluation/job-imdb-mixed-duckdb-20260630-161415`
 
 Generated at: 2026-07-01T05:03:31.4283290Z
 

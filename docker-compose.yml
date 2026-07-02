@@ -96,7 +96,7 @@ services:
       ENABLE_RULES: "${ENABLE_RULES:-true}"
       ENABLE_LLM: "${ENABLE_LLM:-false}"
       MODEL_PROVIDER: "${MODEL_PROVIDER:-ollama}"
-      OLLAMA_URL: http://ollama:11434
+      OLLAMA_URL: "${OLLAMA_URL:-http://ollama:11434}"
       DEFAULT_MODEL: "${DEFAULT_MODEL:-}"
       TEMPERATURE: "${TEMPERATURE:-0.7}"
     ports:

@@ -1,6 +1,6 @@
 ﻿# Controlled Post-Hoc Analysis
 
-Input directory: `D:\mk-feedback-driven-sql-optimization\experiment-runs\real-world-evaluation\real-world-sf1-mixed-duckdb-20260630-160514`
+Input directory: `experiment-runs/real-world-evaluation/real-world-sf1-mixed-duckdb-20260630-160514`
 
 Generated at: 2026-06-30T13:13:23.0345189Z
 

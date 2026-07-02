@@ -1,6 +1,6 @@
 ﻿# Controlled Post-Hoc Analysis
 
-Input directory: `D:\mk-feedback-driven-sql-optimization\experiment-runs\tpch-evaluation\tpch-sf1-mixed-duckdb-20260630-153651`
+Input directory: `experiment-runs/tpch-evaluation/tpch-sf1-mixed-duckdb-20260630-153651`
 
 Generated at: 2026-06-30T13:04:02.1000821Z
 

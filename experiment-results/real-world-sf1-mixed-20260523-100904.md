@@ -1,6 +1,6 @@
 ﻿# Controlled Post-Hoc Analysis
 
-Input directory: `D:\mk-feedback-driven-sql-optimization\experiment-runs\real-world-evaluation\real-world-sf1-mixed-20260523-100904`
+Input directory: `experiment-runs/real-world-evaluation/real-world-sf1-mixed-20260523-100904`
 
 Generated at: 2026-05-23T07:19:45.4447235Z
 

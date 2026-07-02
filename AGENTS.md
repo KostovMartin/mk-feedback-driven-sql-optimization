@@ -29,6 +29,7 @@ Use the specs to preserve the intended architecture:
 - Candidates must pass validation and benchmark gates before promotion.
 - Held-out measurement remains separate from search and promotion data.
 - The target database engine sits behind a small seam: PostgreSQL is the default, and DuckDB is an optional second target selected per run (`-Engine duckdb`), used for cross-engine generality experiments.
+- Optional split-host execution: the compose stack can target a remote Docker host (`docker context` / `DOCKER_HOST`) while Ollama runs on a separate GPU machine via `OLLAMA_URL`. Only candidate generation crosses hosts, so paired benchmark timing stays valid; results are comparable only within the same hardware.
 
 If code behavior changes, update relevant specs and tests when practical. If a requested feature is not implemented, place it under future work instead of implying it exists.
 

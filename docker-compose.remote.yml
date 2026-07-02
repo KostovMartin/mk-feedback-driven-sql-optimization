@@ -1,0 +1,52 @@
+# docker-compose.remote.yml
+#
+# Optional override TEMPLATE for split-host / remote-daemon execution: run the full
+# stack on one remote Docker host while Ollama runs on a separate GPU machine. This is
+# a general template; every value below is env-parameterized with sensible defaults,
+# so each environment adjusts locally (via a `.env` file or shell variables) without
+# editing this file.
+#
+# Ollama is NOT started here: its `llm-local` profile is simply left disabled, and the
+# rewrite service reaches the external GPU-host Ollama through OLLAMA_URL. Only candidate
+# generation crosses hosts, so paired benchmark timing stays valid (see README).
+#
+# Usage (repo staged on the remote host, or driven through a `docker context`):
+#
+#   OLLAMA_URL=http://<gpu-host>:11434 \
+#   REMOTE_DATA_ROOT=/mnt/pool/sql-opt-data \
+#   docker compose -f docker-compose.yml -f docker-compose.remote.yml up -d
+#
+# Variables (defaults in parentheses):
+#   OLLAMA_URL                (http://ollama:11434)  external GPU-host Ollama endpoint
+#   REMOTE_DATA_ROOT          (./.remote-data)       host dir for DB data; put it on a
+#                                                     roomy/fast pool, not the docker vDisk
+#   TARGET_DB_HOST_PORT       (5432)                 override any that collide on the host
+#   METADATA_DB_HOST_PORT     (5433)
+#   REWRITE_SERVICE_HOST_PORT (8081)
+#
+# For a DuckDB target run, point that override's `duckdb-data` volume at
+# ${REMOTE_DATA_ROOT}/duckdb the same way (local adjustment).
+
+services:
+  rewrite-service:
+    # OLLAMA_URL is already parameterized in the base file; restated here so the
+    # remote/split intent is explicit when reading this override.
+    environment:
+      OLLAMA_URL: "${OLLAMA_URL:-http://ollama:11434}"
+    ports: !override
+      - "${REWRITE_SERVICE_HOST_PORT:-8081}:8081"
+
+  target-db:
+    # Relocate the database off the Docker vDisk onto REMOTE_DATA_ROOT; keep the
+    # postgresql.conf mount (resolves from the staged repo on the remote host).
+    volumes: !override
+      - "${REMOTE_DATA_ROOT:-./.remote-data}/target-db:/var/lib/postgresql"
+      - "./config/postgresql.conf:/etc/postgresql/postgresql.conf:ro"
+    ports: !override
+      - "${TARGET_DB_HOST_PORT:-5432}:5432"
+
+  metadata-db:
+    volumes: !override
+      - "${REMOTE_DATA_ROOT:-./.remote-data}/metadata-db:/var/lib/postgresql"
+    ports: !override
+      - "${METADATA_DB_HOST_PORT:-5433}:5432"
