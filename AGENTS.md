@@ -1,5 +1,11 @@
 # AGENTS.md
 
+## Working In This Checkout
+
+Use the requester's language in chat and English for new project files and commits unless asked otherwise. For reviews and plans, report findings without editing.
+
+Before editing, check the Git root, branch, origin, status and both staged and unstaged changes. Preserve unrelated work. Keep private paths, credentials and local settings out of this public artifact. Inspect the scoped diff and report checks and gaps. Stage, commit, push or publish only as authorized.
+
 ## Agent Role
 
 Use this file as practical guidance for coding agents working in this repository. The agent's main jobs are:
@@ -62,6 +68,9 @@ Run expensive Docker/Ollama benchmark commands only when the task requires exper
 ## Experiment Runs And Artifacts
 
 - Human-readable result interpretation lives in `experiment-results/`.
+- Verify a published claim against the cited tag. For example, use `git show artifact-v0.4:experiment-results/tpch-sf1-mixed-20260524-210900.md` to read the recorded report without switching branches.
+- Match workload, engine, run ID, query, phase and units. Cite the section used. Report missing held-out evidence explicitly. A promoted candidate alone cannot establish a held-out improvement.
+- Treat `experiment-runs/` as local working output. Check the matching archive and checksum when raw data is required.
 - Raw run-data archives live in `experiment-artifacts/` as `<run-id>-raw-run-data.zip` with `<run-id>-SHA256SUMS.txt`.
 - Do not commit generated benchmark data, database volumes, downloaded model files, external JOB/IMDB data, secrets, or unbundled run outputs unless the task explicitly asks for a curated recorded artifact.
 - JOB/IMDB official SQL and IMDB data are external staged inputs, not repository contents.
