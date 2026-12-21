@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass
 
 _SQL_START_RE = re.compile(
-    r"\bSELECT\b|\bWITH\b\s+(?:RECURSIVE\s+)?[A-Za-z_][\w$]*\s+AS\s*\(",
+    r"\bSELECT\b|\bWITH\b\s+(?:RECURSIVE\s+)?[A-Za-z_][\w$]*"
+    r"\s+AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(",
     re.IGNORECASE,
 )
 _UNSAFE_SQL_START_RE = re.compile(

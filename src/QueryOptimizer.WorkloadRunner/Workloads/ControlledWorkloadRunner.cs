@@ -41,6 +41,10 @@ internal sealed partial class ControlledWorkloadRunner
         }
 
         var workloadItems = await LoadWorkloadItemsAsync(cancellationToken);
+        if (_options.CaptureOnly && workloadItems.Any(IsBaselineOnly))
+        {
+            throw new InvalidOperationException("A capture-only workload cannot include baseline calibration.");
+        }
 
         await using var metadataConnection = await OpenWithRetryAsync(_options.MetadataDbConnection, cancellationToken);
         await using var targetConnection = await TargetConnections.OpenTargetAsync(_options.TargetEngine, _options.TargetDbConnection, cancellationToken);
@@ -185,13 +189,19 @@ internal sealed partial class ControlledWorkloadRunner
                     cancellationToken);
             await CompleteInvocationAsync(metadataConnection, invocationId.Value, generation, cancellationToken);
 
+            var captureOnly = _options.CaptureOnly;
+            if (captureOnly)
+            {
+                CandidateGenerationMetadata.RequireRecordedResponse(_options.DefaultModel, generation);
+            }
+
             stage = "candidate_selection";
             var candidateIntake = SelectCandidateIntake(generation, workloadItem);
-            if (candidateIntake.Count == 0)
+            if (captureOnly || candidateIntake.Count == 0)
             {
                 return CreateCaseResult(
                     status: "completed",
-                    outcome: "no_candidate",
+                    outcome: captureOnly ? "generation_captured" : "no_candidate",
                     failureStage: null,
                     failureReason: null,
                     failureDetail: null,
@@ -603,7 +613,7 @@ internal sealed partial class ControlledWorkloadRunner
                         docker_version = _options.DockerVersion,
                         docker_compose_version = _options.DockerComposeVersion
                     },
-                    container_limits = CreateContainerLimits(_options.OptimizerProfile, _options.EnableLlm)
+                    container_limits = CreateContainerLimits(_options.OptimizerProfile, _options.EnableLlm, _options.ModelProvider)
                 },
                 JsonOptions));
     }

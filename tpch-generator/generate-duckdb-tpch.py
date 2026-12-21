@@ -19,6 +19,7 @@ from tpch_parameterized_workload import (
     QUERY_DIR,
     RULE_MANIFEST,
     parameterized_artifact_paths,
+    require_current_q11,
     write_parameterized_workload,
 )
 from real_world_workload import (
@@ -93,6 +94,7 @@ def main() -> int:
     attach_postgres(con, postgres_connection_string())
 
     if not force and artifacts_complete(scale_root) and postgres_tables_ready(con):
+        require_current_q11(scale_root, scale_factor)
         print(f"DuckDB-generated TPC-H SF{scale_factor} artifacts and PostgreSQL tables already exist.")
         print("Set TPCH_FORCE_GENERATE=true to regenerate them.")
         return 0

@@ -6,14 +6,14 @@
 # -CollapseLimit. Run at 8 (control) and 12/16 (treatment) and compare. New run IDs; nothing
 # existing is modified.
 param(
-    [string] $SourceRunId = "job-imdb-mixed-20260523-101959",
+    [string] $SourceRunId,
     [int] $CollapseLimit = 12
 )
 
 $ErrorActionPreference = "Stop"
-Import-Module (Join-Path $PSScriptRoot "lib\ExperimentRun.psm1") -Force
+. (Join-Path $PSScriptRoot "..\common.ps1")
 
-$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$SourceRunId = Get-RecordedRunId $SourceRunId $reproduction.runs.job_imdb_mixed
 $sourceRun = Join-Path $repositoryRoot "experiment-runs\job-imdb-evaluation\$SourceRunId"
 $snapshotRoot = Join-Path $sourceRun "workload-snapshot"
 foreach ($required in @($sourceRun, $snapshotRoot)) {
@@ -25,11 +25,6 @@ $runId = "job-imdb-collapse$CollapseLimit-$stamp"
 
 # --- Select the explicit-join confirmations (promoted rule:implicit_to_explicit_join) ---
 $candidates = Import-Csv (Join-Path $sourceRun "candidates.csv")
-$invocations = Import-Csv (Join-Path $sourceRun "invocations.csv")
-$invocationLookup = @{}
-foreach ($invocation in $invocations) {
-    $invocationLookup[$invocation.id] = $invocation.generation_parameters | ConvertFrom-Json
-}
 $selected = @()
 foreach ($candidate in $candidates) {
     if ($candidate.promotion_status -eq "promoted" -and $candidate.source_detail -eq "rule:implicit_to_explicit_join") {
@@ -41,30 +36,8 @@ Write-Host "Explicit-join confirmed candidates in ${SourceRunId}: $($selected.Co
 
 # --- Stage replay workload ---
 $stagingRoot = Join-Path $repositoryRoot "benchmark-data\job-imdb\collapse-workload-$runId"
-New-Item -ItemType Directory -Force -Path (Join-Path $stagingRoot "queries") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $stagingRoot "parameters") | Out-Null
-$entries = @()
-$sampledIds = @()
-foreach ($candidate in $selected) {
-    $generation = $invocationLookup[$candidate.invocation_id]
-    if ($null -eq $generation) { throw "No invocation metadata for candidate $($candidate.id)." }
-    $queryFile = $generation.query_file
-    $parameterFile = $generation.search_parameter_file
-    Copy-Item -LiteralPath (Join-Path $snapshotRoot "queries\$queryFile") -Destination (Join-Path $stagingRoot "queries\$queryFile") -Force
-    Copy-Item -LiteralPath (Join-Path $snapshotRoot "parameters\$parameterFile") -Destination (Join-Path $stagingRoot "parameters\$parameterFile") -Force
-    $sampledIds += $candidate.id
-    $entries += [ordered]@{
-        workload_label = "collapse$($CollapseLimit)_$($generation.workload_label)_$($candidate.id.Substring(0, 8))"
-        query_file = $queryFile
-        parameter_file = $parameterFile
-        candidate_sql = $candidate.sql_text
-        source_type = $candidate.source_type
-        source_detail = $candidate.source_detail
-        provenance_run_id = $SourceRunId
-        provenance_candidate_id = $candidate.id
-    }
-}
-ConvertTo-Json -InputObject $entries -Depth 4 | Set-Content -LiteralPath (Join-Path $stagingRoot "recorded-candidates.json") -Encoding UTF8
+New-RecordedJobWorkload -SourceRun $sourceRun -StagingRoot $stagingRoot -LabelPrefix "collapse$CollapseLimit" -Candidates $selected
+$sampledIds = @($selected | ForEach-Object { $_.id })
 
 $derivation = [ordered]@{
     source_run_id = $SourceRunId
@@ -78,7 +51,7 @@ $derivation = [ordered]@{
 ConvertTo-Json -InputObject $derivation -Depth 4 | Set-Content -LiteralPath (Join-Path $stagingRoot "collapse-sweep-derivation.json") -Encoding UTF8
 
 # --- Compose override raising the collapse limits on target-db ---
-$overridePath = Join-Path $repositoryRoot "docker-compose.collapse-override.yml"
+$overridePath = Join-Path $stagingRoot "docker-compose.collapse-override.yml"
 @"
 services:
   target-db:
@@ -93,42 +66,15 @@ if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
 $outputRoot = Join-Path $repositoryRoot "experiment-runs\job-imdb-evaluation"
 New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
 
-$env:JOB_IMDB_RESULT_RUN_ID = $runId
-$env:JOB_IMDB_RESULTS_HOST_PATH = $outputRoot
-$env:JOB_IMDB_WORKLOAD_HOST_PATH = $stagingRoot
-$env:JOB_IMDB_WORKLOAD_MANIFEST_FILE = "/app/job-imdb/recorded-candidates.json"
-$env:JOB_IMDB_RUNNER_MODE = "measure-recorded"
-$env:JOB_IMDB_RECORDED_CANDIDATES_FILE = "/app/job-imdb/recorded-candidates.json"
-$env:JOB_IMDB_ENABLE_RULES = "false"
-$env:JOB_IMDB_ENABLE_LLM = "false"
-$env:JOB_IMDB_MAX_LLM_CANDIDATES = "0"
-$env:JOB_IMDB_RUN_HELD_OUT_EVALUATION = "false"
-$env:JOB_IMDB_OPTIMIZER_PROFILE = "job-imdb"
-$env:JOB_IMDB_MIN_PROMOTION_PAIRS = "30"
-$env:JOB_IMDB_CAPTURE_EXPLAIN_PLANS = "true"
-$env:JOB_IMDB_SKIP_TARGET_LOAD = "false"
+Initialize-RecordedJob -RunId $runId -OutputRoot $outputRoot -StagingRoot $stagingRoot
 
-$compose = @("compose", "-f", "docker-compose.yml", "-f", "docker-compose.job-imdb.yml", "-f", "docker-compose.collapse-override.yml")
-function Invoke-DockerCompose {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
-    & docker @($compose + $Arguments)
-    if ($LASTEXITCODE -ne 0) { throw "docker compose $($Arguments -join ' ') failed with exit code $LASTEXITCODE." }
-}
-function Get-ComposeProjectName {
-    if (-not [string]::IsNullOrWhiteSpace($env:COMPOSE_PROJECT_NAME)) { return $env:COMPOSE_PROJECT_NAME }
-    return ((Split-Path -Leaf (Get-Location)).ToLowerInvariant() -replace '[^a-z0-9_-]', '')
-}
-function Reset-ComposeMetadataDataVolume {
-    $volumeName = "$(Get-ComposeProjectName)_metadata-db-data"
-    $existing = docker volume ls --quiet --filter "name=^$volumeName$"
-    if (-not [string]::IsNullOrWhiteSpace($existing)) { docker volume rm $volumeName | Out-Null }
-}
+$compose = @("compose", "-f", "docker-compose.yml", "-f", "docker-compose.job-imdb.yml", "-f", $overridePath)
 
 Push-Location -LiteralPath $repositoryRoot
 try {
     Invoke-DockerCompose build
     Invoke-DockerCompose down --remove-orphans
-    Reset-ComposeMetadataDataVolume
+    Reset-ComposeDataVolumes -MetadataOnly
     Invoke-DockerCompose up -d --wait target-db metadata-db
 
     # confirm the collapse limit is actually in force
@@ -137,11 +83,7 @@ try {
     Write-Host "target-db join_collapse_limit in force: $activeLimit (expected $CollapseLimit)."
     if ($activeLimit -ne [string]$CollapseLimit) { throw "Collapse limit override not in force ($activeLimit != $CollapseLimit)." }
 
-    $tableCountSql = "SELECT count(1) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('aka_name','aka_title','cast_info','char_name','comp_cast_type','company_name','company_type','complete_cast','info_type','keyword','kind_type','link_type','movie_companies','movie_info','movie_info_idx','movie_keyword','movie_link','name','person_info','role_type','title')"
-    $tcArgs = @($compose + @("exec", "-T", "target-db", "psql", "-U", "postgres", "-d", "tpch", "-Atc", $tableCountSql))
-    $seededTables = [int]((& docker @tcArgs | Out-String).Trim())
-    if ($seededTables -eq 21) { Write-Host "Reusing seeded JOB/IMDB target database; skipping CSV load."; $env:JOB_IMDB_SKIP_TARGET_LOAD = "true" }
-    elseif ($seededTables -ne 0) { throw "Target database contains $seededTables of 21 JOB/IMDB tables; refusing to proceed." }
+    if (Test-JobTargetSeeded) { $env:JOB_IMDB_SKIP_TARGET_LOAD = "true" }
 
     Invoke-DockerCompose run --rm data-loader
     Invoke-DockerCompose up -d --wait rewrite-service
@@ -161,7 +103,7 @@ try {
         join_collapse_limit = $CollapseLimit
         from_collapse_limit = $CollapseLimit
         explicit_join_confirmed_count = $selected.Count
-        pairs_per_candidate = 30
+        pairs_per_candidate = $promotion.pairs
         promotion_disabled = $true
         model = $null
     }
@@ -183,7 +125,7 @@ try {
         $lines += "| $($cr.workload_label) | $([math]::Round([double]$imp,2)) | $sat |"
     }
     $lines += ""
-    $lines += "At join_collapse_limit = $CollapseLimit, $remained of $measured explicit-join candidates still satisfy the effect (>=2%) + test constraints."
+    $lines += "At join_collapse_limit = $CollapseLimit, $remained of $measured explicit-join candidates still satisfy the effect (>= $($promotion.min_improvement_pct)%) + test constraints."
     [System.IO.File]::WriteAllText((Join-Path $exportDirectory "collapse_sweep_summary.md"), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
     Write-Host "At limit $CollapseLimit, $remained of $measured explicit-join candidates remain confirmed (effect+test)."
 
@@ -191,8 +133,7 @@ try {
 }
 finally {
     docker @compose down --remove-orphans | Out-Null
-    Reset-ComposeMetadataDataVolume
-    Remove-Item -LiteralPath $overridePath -ErrorAction SilentlyContinue
+    Reset-ComposeDataVolumes -MetadataOnly
     foreach ($name in @("JOB_IMDB_RUNNER_MODE", "JOB_IMDB_RECORDED_CANDIDATES_FILE")) { [System.Environment]::SetEnvironmentVariable($name, $null) }
     Pop-Location
 }

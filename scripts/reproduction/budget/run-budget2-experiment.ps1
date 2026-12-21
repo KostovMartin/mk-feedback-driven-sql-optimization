@@ -2,15 +2,15 @@
 param(
     [Parameter(Mandatory = $true)]
     [string] $Model,
-    [string] $SourceRunId = "job-imdb-mixed-20260523-101959",
+    [string] $SourceRunId,
     [int] $Budget = 2
 )
 
 $ErrorActionPreference = "Stop"
 
-Import-Module (Join-Path $PSScriptRoot "lib\ExperimentRun.psm1") -Force
+. (Join-Path $PSScriptRoot "..\common.ps1")
 
-$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$SourceRunId = Get-RecordedRunId $SourceRunId $reproduction.runs.job_imdb_mixed
 $sourceRun = Join-Path $repositoryRoot "experiment-runs\job-imdb-evaluation\$SourceRunId"
 if (-not (Test-Path -LiteralPath $sourceRun)) {
     throw "Source run export not found: $sourceRun"
@@ -19,7 +19,7 @@ if (-not (Test-Path -LiteralPath $sourceRun)) {
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $runId = "job-imdb-budget$Budget-$stamp"
 
-# --- Subset derivation (recorded; resolves the 13-vs-57 overlap discrepancy) ---
+# Derive the subset from measured templates with both rule and model proposals.
 $candidates = Import-Csv (Join-Path $sourceRun "candidates.csv")
 $caseResults = Import-Csv (Join-Path $sourceRun "workload_case_results.csv")
 
@@ -66,19 +66,23 @@ $derivation = [ordered]@{
 }
 Write-Host "Budget-$Budget subset: $($queryIds.Count) cases ($($queryIds -join ', ')); validated-overlap templates in source run: $($validatedOverlapTemplates.Count)."
 
-$previousBudget = $env:JOB_IMDB_MEASUREMENT_BUDGET_PER_TEMPLATE
-$env:JOB_IMDB_MEASUREMENT_BUDGET_PER_TEMPLATE = [string]$Budget
+$settings = @{
+    JOB_IMDB_MEASUREMENT_BUDGET_PER_TEMPLATE = $Budget
+    JOB_IMDB_MIN_PROMOTION_PAIRS = $promotion.pairs
+    JOB_IMDB_PROMOTION_ALPHA = $promotion.alpha
+    JOB_IMDB_PROMOTION_MIN_IMPROVEMENT_PCT = $promotion.min_improvement_pct
+    JOB_IMDB_PROMOTION_MAX_CANDIDATE_CV = $promotion.max_candidate_cv
+}
+$previous = @{}
 
 Push-Location -LiteralPath $repositoryRoot
 try {
-    # The budget-2 evidence is the argmax selection over measured candidates; it does not
-    # need resource/energy monitoring. The GPU-monitoring profile (dcgm-exporter) attached to
-    # `docker compose run` is the one configuration difference behind a post-runner hang
-    # observed on 2026-06-12 (the runner completed all templates and wrote them to the
-    # metadata DB, but the parent process blocked before the export step). The drift run
-    # (-Monitoring, no GPU) and the forgone run (no monitoring) both complete cleanly, so the
-    # auxiliary monitoring stack is omitted here for reliability.
-    & (Join-Path $PSScriptRoot "lib\run-job-imdb-evaluation.ps1") `
+    foreach ($name in $settings.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, [string]$settings[$name])
+    }
+    # Only the measured candidates enter the budget comparison. Monitoring is disabled.
+    & (Join-Path $scriptLib "run-job-imdb-evaluation.ps1") `
         -CandidateSource mixed `
         -Model $Model `
         -RunId $runId `
@@ -94,11 +98,8 @@ try {
         -Model $Model
 }
 finally {
-    if ($null -eq $previousBudget) {
-        [System.Environment]::SetEnvironmentVariable("JOB_IMDB_MEASUREMENT_BUDGET_PER_TEMPLATE", $null)
-    }
-    else {
-        $env:JOB_IMDB_MEASUREMENT_BUDGET_PER_TEMPLATE = $previousBudget
+    foreach ($name in $previous.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previous[$name])
     }
     Pop-Location
 }

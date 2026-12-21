@@ -20,9 +20,9 @@
 # (into both PostgreSQL, for corpus artifacts, and DuckDB) -- expect ~15-25 minutes.
 #
 # Usage:
-#   pwsh scripts/run-duckdb-smoke.ps1                         # Phase A (read path) on SF1
-#   pwsh scripts/run-duckdb-smoke.ps1 -ForceGenerate          # rebuild TPC-H artifacts + DuckDB file
-#   pwsh scripts/run-duckdb-smoke.ps1 -WithSeededEquivalence  # also run Phase B (rewrite path)
+#   pwsh scripts/reproduction/duckdb/run-duckdb-smoke.ps1                         # Phase A (read path) on SF1
+#   pwsh scripts/reproduction/duckdb/run-duckdb-smoke.ps1 -ForceGenerate          # rebuild TPC-H artifacts + DuckDB file
+#   pwsh scripts/reproduction/duckdb/run-duckdb-smoke.ps1 -WithSeededEquivalence  # also run Phase B (rewrite path)
 #
 # This does NOT commit anything and does NOT touch experiment-runs/.
 
@@ -37,8 +37,8 @@ param(
 # though docker is succeeding. We keep "Continue" and gate on $LASTEXITCODE (Invoke-Compose throws
 # on a non-zero exit), so only real docker failures stop the run.
 $ErrorActionPreference = "Continue"
-$repoRoot = Split-Path -Parent $PSScriptRoot
-Push-Location $repoRoot
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..\..") -ErrorAction Stop).Path
+Push-Location -LiteralPath $repoRoot -ErrorAction Stop
 try {
     $composeFiles = @(
         "-f", "docker-compose.yml",

@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A1 — Selection-quality / regret metric for the budget-of-two run (review item R2).
 
-Post-hoc analysis only; consumes the recorded export of
-`job-imdb-budget2-20260612-223257`. No database run, no randomness.
+Deterministic post-hoc analysis of the budget-of-two export.
 
 For each of the 54 budget-of-two cases (each with two measured candidates):
   feasible(c)  = improved_at_threshold AND statistically_significant AND paired_reward_cv <= 0.3
@@ -17,18 +16,15 @@ improvement budget-1 captures, and the count of cases where budget-1 is strictly
 
 Usage: python a1_regret_metric.py [RUN_DIR]
 """
+
 from __future__ import annotations
 
-import csv
 import statistics
-import sys
 from collections import defaultdict
-from pathlib import Path
 
-DEFAULT_RUN = Path(__file__).resolve().parents[2] / (
-    "experiment-runs/job-imdb-evaluation/job-imdb-budget2-20260612-223257"
-)
-CV_GUARD = 0.3
+from recorded_run import PROFILE, RunPath, open_run, read_rows
+
+CV_GUARD = PROFILE["promotion"]["max_candidate_cv"]
 
 
 def _imp(row: dict[str, str]) -> float:
@@ -50,16 +46,11 @@ def _feasible(row: dict[str, str]) -> bool:
     )
 
 
-def main(run_dir: Path) -> None:
-    created = {
-        r["id"]: r["created_at"]
-        for r in csv.DictReader(open(run_dir / "candidates.csv", encoding="utf-8-sig"))
-    }
+def main(run_dir: RunPath) -> None:
+    created = {r["id"]: r["created_at"] for r in read_rows(run_dir, "candidates.csv")}
     rows = [
         r
-        for r in csv.DictReader(
-            open(run_dir / "controlled_template_summary.csv", encoding="utf-8-sig")
-        )
+        for r in read_rows(run_dir, "controlled_template_summary.csv")
         if r["benchmark_phase"] == "search"
     ]
     by_tmpl: dict[str, list[dict[str, str]]] = defaultdict(list)
@@ -90,7 +81,7 @@ def main(run_dir: Path) -> None:
     n = len(b1_cap)
     differ = [r for r in regret if r > 1e-9]
     promoted = sum(1 for cs in by_tmpl.values() if any(_feasible(c) for c in cs))
-    print(f"run: {run_dir.name}")
+    print(f"run: {run_dir.name.removesuffix('-raw-run-data.zip')}")
     print(f"cases: {n}; templates with >=1 feasible candidate (promotable): {promoted}")
     print(
         f"budget-1 captured improvement: mean {statistics.mean(b1_cap):.3f}% "
@@ -113,8 +104,11 @@ def main(run_dir: Path) -> None:
         f"{sum(b1_cap) / sum(oracle) * 100:.1f}%"
     )
     print(f"budget-1 strictly suboptimal in {suboptimal} of {n} cases")
-    print(f"budget-1 activates a different candidate than budget-2 in {different_pick} of {n}")
+    print(
+        f"budget-1 activates a different candidate than budget-2 in {different_pick} of {n}"
+    )
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_RUN)
+    with open_run("job_imdb_budget2") as run:
+        main(run)

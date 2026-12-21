@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import importlib.util
 import json
+import os
+import random
 import re
 import shutil
 import subprocess
@@ -12,6 +15,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 from app.parser.sql_parser import parse_and_analyze
 from app.rules.engine import apply_rule_candidates
@@ -29,6 +34,30 @@ def _load_tpch_workload_module() -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def test_q11_scales_fraction_for_both_phases() -> None:
+    workload = _load_tpch_workload_module()
+
+    rng = random.Random(20260506)
+    spec = workload._query_spec(11, rng)
+    for scale, expected in (("1", 0.0001), ("10", 0.00001)):
+        for phase in ("search", "held-out"):
+            rows = workload._parameter_sets(spec, phase, 3, rng, scale_factor=scale)
+            assert all(row["parameters"][1]["value"] == expected for row in rows)
+
+
+@pytest.mark.parametrize("phase", ["search", "held_out"])
+def test_cached_q11_rejects_stale_scale(tmp_path: Path, phase: str) -> None:
+    workload = _load_tpch_workload_module()
+    workload.write_parameterized_workload(tmp_path, scale_factor="10")
+    workload.require_current_q11(tmp_path, "10")
+    path = tmp_path / workload.PARAMETER_DIR / f"q11_{phase}_params.json"
+    values = json.loads(path.read_text(encoding="utf-8"))
+    values[-1]["parameters"][1]["value"] = 0.0001
+    path.write_text(json.dumps(values), encoding="utf-8")
+    with pytest.raises(ValueError):
+        workload.require_current_q11(tmp_path, "10")
 
 
 def _load_real_world_workload_module() -> ModuleType:
@@ -659,63 +688,81 @@ def test_real_world_evaluation_runner_uses_generated_real_world_corpus() -> None
     ) in compose
 
 
+def test_run_manifest_counts_exported_cases(tmp_path: Path) -> None:
+    lib = REPO_ROOT / "scripts/lib"
+    for corpus in ("real-world", "tpch"):
+        runner = (lib / f"run-{corpus}-evaluation.ps1").read_text(encoding="utf-8")
+        assert "workload_entries = Get-ExportedWorkloadCount" in runner
+
+    with (tmp_path / "workload_case_results.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["query_file", "status", "details"])
+        for i in range(10):
+            writer.writerow([f"rw_{i}.sql", "failed" if i == 0 else "completed", "one\ntwo"])
+
+    result = subprocess.run(
+        [
+            "powershell", "-NoProfile", "-Command",
+            ". ./scripts/lib/workload-reduction.ps1; "
+            "Get-ExportedWorkloadCount -ExportDirectory $env:CASE_EXPORT",
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "CASE_EXPORT": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "10"
+
+
 def test_root_public_powershell_surface_is_simplified() -> None:
     root_scripts = sorted(path.name for path in (REPO_ROOT / "scripts").glob("*.ps1"))
 
-    assert root_scripts == [
-        "run-budget2-experiment.ps1",
-        "run-collapse-limit-sweep.ps1",
-        "run-drift-experiment.ps1",
-        "run-duckdb-detached.ps1",
-        "run-duckdb-smoke.ps1",
-        "run-fast-check.ps1",
-        "run-forgone-sample.ps1",
-        "run-formal-gate-experiment.ps1",
-        "run-main-run.ps1",
-    ]
+    assert root_scripts == ["run-fast-check.ps1", "run-main-run.ps1"]
 
 
-def test_fast_check_syntax_checks_public_surface_and_private_helpers() -> None:
+def test_fast_check_discovers_scripts_and_checks_both_components() -> None:
     script = (REPO_ROOT / "scripts" / "run-fast-check.ps1").read_text(encoding="utf-8")
+    assert "Get-ChildItem -LiteralPath $PSScriptRoot -File -Recurse" in script
+    assert '".ps1", ".psm1"' in script
+    assert "Parser]::ParseFile" in script
+    assert "py_compile" in script
+    for command in ("ruff check app tests", "mypy app", "pytest"):
+        assert command in script
+    projects = re.findall(r'"((?:src|tests)\\[^"]+\.csproj)"', script)
+    assert len(projects) == 2
+    for project in projects:
+        assert (REPO_ROOT / project.replace("\\", "/")).is_file()
+    assert 'dotnet build $runner --no-restore' in script
+    assert 'dotnet run --project $tests --no-restore' in script
 
-    expected_paths = {
-        "scripts\\run-fast-check.ps1",
-        "scripts\\run-main-run.ps1",
-        "scripts\\run-drift-experiment.ps1",
-        "scripts\\run-budget2-experiment.ps1",
-        "scripts\\run-forgone-sample.ps1",
-        "scripts\\run-formal-gate-experiment.ps1",
-        "scripts\\lib\\ExperimentRun.psm1",
-        "scripts\\lib\\run-drift-evaluation.ps1",
-        "scripts\\lib\\analyze-results.ps1",
-        "scripts\\lib\\export-monitoring-window.ps1",
-        "scripts\\lib\\monitoring-functions.ps1",
-        "scripts\\lib\\prepare-job-imdb-resources.ps1",
-        "scripts\\lib\\prepare-job-imdb-workload.ps1",
-        "scripts\\lib\\run-job-imdb-evaluation.ps1",
-        "scripts\\lib\\run-real-world-evaluation.ps1",
-        "scripts\\lib\\run-tpch-evaluation.ps1",
-    }
 
-    for expected_path in expected_paths:
-        assert expected_path in script
+def test_documented_scripts_and_duckdb_fixtures_are_available() -> None:
+    for folder in (REPO_ROOT, REPO_ROOT / "experiment-results", REPO_ROOT / "scripts/reproduction"):
+        for doc in folder.glob("*.md"):
+            for name in re.findall(
+                r"scripts[/\\][\w./\\-]+\.(?:ps1|py)\b", doc.read_text(encoding="utf-8")
+            ):
+                assert (REPO_ROOT / name.replace("\\", "/")).is_file(), (doc.name, name)
+    compose = (REPO_ROOT / "docker-compose.duckdb.yml").read_text(encoding="utf-8")
+    mount = re.search(r"\./(scripts/[^:]+):/app/duckdb-validation:ro", compose)
+    assert mount
+    for fixture in ("duckdb-seeded-candidates.json", "duckdb-seeded-manifest.json"):
+        assert json.loads((REPO_ROOT / mount[1] / fixture).read_text(encoding="utf-8-sig"))
 
-    assert "src\\rewrite-service\\tests" in script
-    assert "Skipping rewrite-service pytest" in script
-    assert (
-        "dotnet restore src\\QueryOptimizer.WorkloadRunner\\QueryOptimizer.WorkloadRunner.csproj"
-        in script
-    )
-    assert "dotnet restore QueryOptimizer.sln" not in script
-    assert (
-        "tests\\QueryOptimizer.WorkloadRunner.Tests\\QueryOptimizer.WorkloadRunner.Tests.csproj"
-        in script
-    )
-    assert "Skipping workload-runner tests" in script
-    assert "scripts\\run-smoke.ps1" not in script
-    assert "scripts\\run-controlled-pilot.ps1" not in script
-    assert "scripts\\run-test-set.ps1" not in script
-    assert "scripts\\test-monitoring-export.ps1" not in script
+
+def test_reproduction_profile_resolves_archived_inputs() -> None:
+    profile = json.loads((REPO_ROOT / "config/reproduction.json").read_text(encoding="utf-8"))
+    assert profile["version"] == 1
+    assert profile["runs"]
+    artifacts = REPO_ROOT / "experiment-artifacts"
+    for run in profile["runs"].values():
+        assert re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", run)
+        archive = artifacts / f"{run}-raw-run-data.zip"
+        digest = artifacts / f"{run}-SHA256SUMS.txt"
+        with archive.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        assert actual == digest.read_text(encoding="utf-8-sig").split()[0].lower()
 
 
 def test_main_run_module_invokes_private_corpus_helpers() -> None:
@@ -787,7 +834,7 @@ def test_workload_runner_treats_empty_candidate_pools_as_completed_outcomes() ->
 
     assert 'private const string CandidatePoolSourceDetail = "candidate-pool";' in runner_sources
     assert "return generation.Candidates.ToArray();" in runner_sources
-    assert 'outcome: "no_candidate"' in runner_sources
+    assert 'outcome: captureOnly ? "generation_captured" : "no_candidate"' in runner_sources
     assert '"no_validated_candidate"' in runner_sources
     assert 'status: "completed"' in runner_sources
 

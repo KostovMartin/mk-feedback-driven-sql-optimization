@@ -4,14 +4,14 @@ Curated, reader-facing results for the artifact-dependent items of the 2026-06-1
 (Major Revision) on *State-Based Selection of SQL Rewrite Candidates under Equivalence and
 Activation Constraints*. Each section maps to a required review item and states the verbatim values
 the manuscript cites. All values are from recorded runs or deterministic post-hoc analysis of them;
-nothing is synthesized. Analysis scripts live under `scripts/analysis/`; new measurement runs are
+nothing is synthesized. Analysis scripts live under `scripts/reproduction/analysis/`; new measurement runs are
 published as bundles under `experiment-artifacts/` (with SHA256SUMS). Research-prototype evaluation;
 the language model is a candidate proposer only.
 
 ## A1 — Selection-quality / regret for the budget-of-two run (R2)
 
 **Consumes:** recorded run `job-imdb-budget2-20260612-223257` (54 cases, two measured candidates
-each). **Script:** `scripts/analysis/a1_regret_metric.py` (deterministic; no DB run).
+each). **Script:** `scripts/reproduction/analysis/a1_regret_metric.py` (deterministic; no DB run).
 
 A candidate is *feasible* (activatable) iff it passes the run's activation guards —
 `improved_at_threshold` ∧ `statistically_significant` ∧ `paired_reward_cv ≤ 0.3`. This predicate
@@ -40,7 +40,7 @@ promotable cases").
 ## A2 — Relation-count split of the explicit-join confirmations (R5)
 
 **Consumes:** recorded run `job-imdb-mixed-20260523-101959` + its workload-snapshot query texts.
-**Script:** `scripts/analysis/a2_relation_split.py` (deterministic; no DB run).
+**Script:** `scripts/reproduction/analysis/a2_relation_split.py` (deterministic; no DB run).
 
 The explicit-join confirmations are the `rule:implicit_to_explicit_join` candidates promoted in
 **both** the search and held-out phases. In this run there are **9** such confirmations (15b, 15c,
@@ -75,7 +75,7 @@ denominator is used.
 ## A3 — CUSUM average-run-length characterization (R4)
 
 **Consumes:** recorded run `drift-rules-m-20260612-221215` (pre-drift batches for the in-control
-noise estimate). **Script:** `scripts/analysis/a3_cusum_arl.py` (Siegmund analytic + seeded MC,
+noise estimate). **Script:** `scripts/reproduction/analysis/a3_cusum_arl.py` (Siegmund analytic + seeded MC,
 seed 20260614).
 
 In-control noise of the per-batch median signed improvement around μ_ref ≈ 65.83%:
@@ -176,7 +176,7 @@ produced for the two salvaged runs.
 **Method:** re-measure the 9 explicit-join confirmations (from `job-imdb-mixed-20260523-101959`)
 with `join_collapse_limit = from_collapse_limit` raised, in measure-recorded mode (30 pairs, no
 activation), comparing a same-harness control at 8 against the treatment at 12.
-**Script:** `scripts/run-collapse-limit-sweep.ps1`. Runs: `job-imdb-collapse8-20260615-083905`
+**Script:** `scripts/reproduction/budget/run-collapse-limit-sweep.ps1`. Runs: `job-imdb-collapse8-20260615-083905`
 (control) and `job-imdb-collapse12-20260615-083447` (treatment); both bundled under
 `experiment-artifacts/` with SHA256SUMS. The active limit was asserted via `SHOW
 join_collapse_limit` before measuring.
@@ -228,7 +228,7 @@ robust reformulations.
 | B2 | R5+ | Of the explicit-join confirmations, **6 of 9 confirmed at collapse limit 8** (same-harness control) → **0 of 9 at limit 12**; median improvement 16.94% → 6.07%, median CV 0.16 → 1.56. The lifecycle withholds all 9 at the raised limit. |
 | C1 | R1 | **Formal gate framed as future work** — it does not change the lifecycle claims. R1 is resolved by the reviewers' compress/design-only route: sharpen the delivered lifecycle contribution and mark the formal-gate material design-only. No `PROVEN_EQ` is claimed; the adversarial gate's sound `PROVEN_NEQ` (see `adversarial-equivalence-gate-results.md`) is future-work evidence only. |
 
-**Provenance:** A1–A4 are deterministic post-hoc analyses (`scripts/analysis/`). B1's two new seeds
+**Provenance:** A1–A4 are deterministic post-hoc analyses (`scripts/reproduction/analysis/`). B1's two new seeds
 were salvaged from the metadata DB after the post-runner hang (measurement completed; no bundle).
 B2's two runs (`job-imdb-collapse8-/collapse12-`) completed normally and are bundled with SHA256SUMS
 under `experiment-artifacts/`. No measurement value was synthesized; no existing recorded run was

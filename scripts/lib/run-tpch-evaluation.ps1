@@ -222,7 +222,6 @@ $prometheusUrl = if ($Monitoring) { Get-MonitoringPrometheusBaseUrl } else { $nu
 $grafanaPort = if ([string]::IsNullOrWhiteSpace($env:GRAFANA_PORT)) { "3000" } else { $env:GRAFANA_PORT }
 $grafanaUrl = if ($Monitoring) { "http://localhost:$grafanaPort" } else { $null }
 $externalPowerArtifactPath = $null
-$runWorkloadEntries = if ($WorkloadLimit -gt 0) { $WorkloadLimit } else { 22 }
 $runSearchParameterSetsPerQuery = if ($SearchParameterLimit -gt 0) { $SearchParameterLimit } else { 70 }
 $runHeldOutParameterSetsPerQuery = if ($HeldOutParameterLimit -gt 0) { $HeldOutParameterLimit } else { 30 }
 
@@ -309,7 +308,7 @@ try {
         workload_manifest_file = $env:TPCH_WORKLOAD_MANIFEST_FILE
         query_path = $env:TPCH_QUERIES_PATH
         parameter_path = $env:TPCH_PARAMETERS_PATH
-        workload_entries = $runWorkloadEntries
+        workload_entries = Get-ExportedWorkloadCount -ExportDirectory $exportDirectory
         search_parameter_sets_per_query = $runSearchParameterSetsPerQuery
         held_out_parameter_sets_per_query = $runHeldOutParameterSetsPerQuery
         benchmark_iterations = $env:TPCH_BENCHMARK_ITERATIONS

@@ -2,7 +2,7 @@
 #
 # Layer this AFTER the base + benchmark compose files:
 #   docker compose -f docker-compose.yml -f docker-compose.tpch.yml -f docker-compose.duckdb.yml ...
-# (scripts/run-main-run.ps1 -Engine duckdb wires this automatically.)
+# The corpus helpers under scripts/lib/ select this override with -Engine duckdb.
 #
 # The target database being optimized becomes an embedded, read-only DuckDB file built once by the
 # duckdb-loader and mounted read-only into both the rewrite-service and the workload-runner. The
@@ -35,7 +35,7 @@ services:
     volumes:
       - duckdb-data:/data:ro
       # Seeded equivalent rewrites used by the optional equivalence phase of run-duckdb-smoke.ps1.
-      - ./scripts/duckdb-validation:/app/duckdb-validation:ro
+      - ./scripts/reproduction/duckdb/fixtures:/app/duckdb-validation:ro
 
 volumes:
   duckdb-data:

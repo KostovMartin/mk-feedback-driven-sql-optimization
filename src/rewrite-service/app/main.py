@@ -20,7 +20,7 @@ from app.api.models import (
 )
 from app.config import settings
 from app.engine import connect_target
-from app.llm.client import OllamaModelClient
+from app.llm.client import model_client, omlx_replay
 from app.llm.generator import apply_llm_candidates
 from app.parser.sql_parser import parse_and_analyze
 from app.rules.engine import apply_rule_candidates, build_candidate_response
@@ -134,7 +134,7 @@ def validate_equivalence_endpoint(request: EquivalenceRequest) -> EquivalenceRes
 def health() -> dict[str, object]:
     target_connected = False
     models_loaded: list[dict[str, object]] = []
-    ollama_connected = False
+    provider_connected = False
     try:
         with (
             connect_target(settings.target_db_connection, settings.target_engine) as connection,
@@ -145,28 +145,39 @@ def health() -> dict[str, object]:
     except Exception:
         target_connected = False
 
-    if settings.enable_llm and settings.model_provider == "ollama":
+    if _can_query_provider():
         try:
-            models_loaded = OllamaModelClient(settings.ollama_url).list_models(
+            models_loaded = model_client(settings.model_provider, settings.ollama_url).list_models(
                 timeout_seconds=2
             )
-            ollama_connected = True
+            provider_connected = True
         except Exception:
-            ollama_connected = False
+            provider_connected = False
 
     return {
         "status": "healthy" if target_connected else "degraded",
-        "ollama_connected": ollama_connected,
+        "ollama_connected": provider_connected and settings.model_provider == "ollama",
+        "model_provider": settings.model_provider,
+        "provider_connected": provider_connected,
         "target_db_connected": target_connected,
         "models_loaded": models_loaded,
     }
 
 
+def _can_query_provider() -> bool:
+    return (
+        settings.enable_llm
+        and settings.model_provider in {"ollama", "omlx"}
+        and not omlx_replay(settings.model_provider)
+    )
+
+
 @app.get("/models")
 def models() -> dict[str, list[dict[str, object]]]:
-    if not settings.enable_llm or settings.model_provider != "ollama":
+    if not _can_query_provider():
         return {"models": []}
-    return {"models": OllamaModelClient(settings.ollama_url).list_models()}
+    client = model_client(settings.model_provider, settings.ollama_url)
+    return {"models": client.list_models()}
 
 
 @app.get("/metrics")

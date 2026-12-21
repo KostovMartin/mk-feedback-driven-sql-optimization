@@ -1,5 +1,16 @@
 $ErrorActionPreference = "Stop"
 
+# Count case records, including failed cases and cases with no candidate.
+# The same CSV can contain quoted fields spanning multiple physical lines.
+function Get-ExportedWorkloadCount {
+    param([Parameter(Mandatory = $true)][string] $ExportDirectory)
+
+    $path = Join-Path $ExportDirectory "workload_case_results.csv"
+    $count = (Import-Csv -LiteralPath $path -ErrorAction Stop | Measure-Object).Count
+    if ($count -eq 0) { throw "No case records in $path." }
+    return $count
+}
+
 function Read-JsonArrayFile {
     param(
         [Parameter(Mandatory = $true)]

@@ -15,8 +15,18 @@ This split is intentional. SQL interpretation and candidate construction stay cl
 | Rewrite service | Parse SQL, generate candidates, validate structure, call the local model, parse responses, compare result sets. |
 | Workload runner | Load manifests, execute workloads, record metadata, run paired benchmarks, update candidate state, export results. |
 | PostgreSQL | Execute baseline and candidate queries for validation and measurement. |
-| Ollama | Provide local model completions for candidate proposals only. |
+| Ollama or oMLX | Provide local model completions for candidate proposals only. |
 | Docker Compose | Provide repeatable local orchestration for databases, services, monitoring, and workload execution. |
+
+The standard commands use Ollama. A separately configured rewrite service can use an OpenAI-compatible oMLX endpoint. Set `MODEL_PROVIDER=omlx` on both services and specify `model_provider=omlx` in direct candidate requests. Live generation requires `OMLX_BASE_URL` and an external `OMLX_API_KEY_FILE`. The client sends a single non-streaming request with thinking disabled and a configurable `OMLX_MAX_TOKENS` ceiling.
+
+The default `OMLX_MODE=live` sends requests without recording. Use a separate private `OMLX_RECORD_DIR` for each target dialect and capture cohort and set `OMLX_RUN_ID` for attribution. Mode `capture` creates records, `resume` reuses existing records and fills gaps, and `replay` requires a matching recorded answer. Identity includes the requested model, normalized SQL, prompt version, temperature, token ceiling and thinking setting. The original prompt digest stays with the answer when the target scale changes. Replayed SQL still goes through validation and measurement. When using Compose, supply the endpoint settings, key mount and recording directory in a local override. Keep the key and records outside the build context.
+
+Setting `OMLX_CAPTURE_ONLY=true` on a controlled oMLX runner separates capture from measurement. Enable the LLM on both services and use `capture` or `resume` on the rewrite service. The runner requires `model_runtime.capture_recorded`, the matching `requested_name`, the server-reported name and a prompt digest. A recorded refusal or rejected proposal remains a completed generation. Missing records and provider errors cannot count as completed captures.
+
+Capture and resume retain local request and response bodies and provider-reported token counts per attempt. Keep the records outside version control. Missing counts remain unknown unless both input and output are available to derive the total. Cached and reasoning counts are breakdowns. Report incomplete and failed attempts separately and count each recorded attempt once across scales.
+
+TPC-H Q11 uses a fraction of `0.0001 / scale_factor` in both phases. Search and confirmation use separate IDs and measurements. Parameter values can overlap between phases, and JOB uses fixed SQL inputs.
 
 The diagram intentionally avoids hard-coded Mermaid colors so documentation renderers can apply either light or dark themes.
 

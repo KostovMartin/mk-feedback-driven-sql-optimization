@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
-    [string] $SourceRunId = "job-imdb-mixed-20260523-101959",
+    [string] $SourceRunId,
     [int] $Seed = 424242,
-    [int] $SampleSize = 20,
-    [string] $DataPath = "data\job-imdb"
+    [int] $SampleSize = 20
 )
 
 $ErrorActionPreference = "Stop"
 
-Import-Module (Join-Path $PSScriptRoot "lib\ExperimentRun.psm1") -Force
+. (Join-Path $PSScriptRoot "..\common.ps1")
 
-$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$SourceRunId = Get-RecordedRunId $SourceRunId $reproduction.runs.job_imdb_mixed
 $sourceRun = Join-Path $repositoryRoot "experiment-runs\job-imdb-evaluation\$SourceRunId"
 $snapshotRoot = Join-Path $sourceRun "workload-snapshot"
 foreach ($required in @($sourceRun, $snapshotRoot)) {
@@ -22,15 +21,8 @@ foreach ($required in @($sourceRun, $snapshotRoot)) {
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $runId = "job-imdb-forgone-$stamp"
 
-# --- Derive the never-measured validated set (resolves 124 vs 121) ---
+# Derive the never-measured validated set.
 $candidates = Import-Csv (Join-Path $sourceRun "candidates.csv")
-$invocations = Import-Csv (Join-Path $sourceRun "invocations.csv")
-$invocationLookup = @{}
-foreach ($invocation in $invocations) {
-    $generation = $invocation.generation_parameters | ConvertFrom-Json
-    $invocationLookup[$invocation.id] = $generation
-}
-
 $neverMeasured = @()
 foreach ($candidate in $candidates) {
     if ($candidate.semantic_status -eq "validated" -and [int]$candidate.benchmark_runs -eq 0) {
@@ -38,7 +30,7 @@ foreach ($candidate in $candidates) {
     }
 }
 $neverMeasured = @($neverMeasured | Sort-Object id)
-Write-Host "Never-measured validated candidates in ${SourceRunId}: $($neverMeasured.Count) (manuscript said 124; report this derived count verbatim)."
+Write-Host "Never-measured validated candidates in ${SourceRunId}: $($neverMeasured.Count)."
 
 # Seeded Fisher-Yates over the id-sorted list.
 $random = [System.Random]::new($Seed)
@@ -51,33 +43,8 @@ $sample = @($pool | Select-Object -First ([Math]::Min($SampleSize, $pool.Count))
 
 # --- Stage replay workload ---
 $stagingRoot = Join-Path $repositoryRoot "benchmark-data\job-imdb\forgone-workload-$runId"
-New-Item -ItemType Directory -Force -Path (Join-Path $stagingRoot "queries") | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $stagingRoot "parameters") | Out-Null
-
-$entries = @()
-$sampledIds = @()
-foreach ($candidate in $sample) {
-    $generation = $invocationLookup[$candidate.invocation_id]
-    if ($null -eq $generation) {
-        throw "No invocation metadata for candidate $($candidate.id)."
-    }
-    $queryFile = $generation.query_file
-    $parameterFile = $generation.search_parameter_file
-    Copy-Item -LiteralPath (Join-Path $snapshotRoot "queries\$queryFile") -Destination (Join-Path $stagingRoot "queries\$queryFile") -Force
-    Copy-Item -LiteralPath (Join-Path $snapshotRoot "parameters\$parameterFile") -Destination (Join-Path $stagingRoot "parameters\$parameterFile") -Force
-    $sampledIds += $candidate.id
-    $entries += [ordered]@{
-        workload_label = "forgone_$($generation.workload_label)_$($candidate.id.Substring(0, 8))"
-        query_file = $queryFile
-        parameter_file = $parameterFile
-        candidate_sql = $candidate.sql_text
-        source_type = $candidate.source_type
-        source_detail = $candidate.source_detail
-        provenance_run_id = $SourceRunId
-        provenance_candidate_id = $candidate.id
-    }
-}
-ConvertTo-Json -InputObject $entries -Depth 4 | Set-Content -LiteralPath (Join-Path $stagingRoot "recorded-candidates.json") -Encoding UTF8
+New-RecordedJobWorkload -SourceRun $sourceRun -StagingRoot $stagingRoot -LabelPrefix "forgone" -Candidates $sample
+$sampledIds = @($sample | ForEach-Object { $_.id })
 
 $derivation = [ordered]@{
     source_run_id = $SourceRunId
@@ -101,71 +68,20 @@ if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
 $outputRoot = Join-Path $repositoryRoot "experiment-runs\job-imdb-evaluation"
 New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
 
-$env:JOB_IMDB_RESULT_RUN_ID = $runId
-$env:JOB_IMDB_RESULTS_HOST_PATH = $outputRoot
-$env:JOB_IMDB_WORKLOAD_HOST_PATH = $stagingRoot
-$env:JOB_IMDB_WORKLOAD_MANIFEST_FILE = "/app/job-imdb/recorded-candidates.json"
-$env:JOB_IMDB_RUNNER_MODE = "measure-recorded"
-$env:JOB_IMDB_RECORDED_CANDIDATES_FILE = "/app/job-imdb/recorded-candidates.json"
-$env:JOB_IMDB_ENABLE_RULES = "false"
-$env:JOB_IMDB_ENABLE_LLM = "false"
-$env:JOB_IMDB_MAX_LLM_CANDIDATES = "0"
-$env:JOB_IMDB_RUN_HELD_OUT_EVALUATION = "false"
-$env:JOB_IMDB_OPTIMIZER_PROFILE = "job-imdb"
-$env:JOB_IMDB_MIN_PROMOTION_PAIRS = "30"
-$env:JOB_IMDB_BACKGROUND_OPTIMIZER_PARAMETER_LIMIT = "30"
-$env:JOB_IMDB_CAPTURE_EXPLAIN_PLANS = "true"
-$env:JOB_IMDB_SKIP_TARGET_LOAD = "false"
+Initialize-RecordedJob -RunId $runId -OutputRoot $outputRoot -StagingRoot $stagingRoot
 
 $compose = @("compose", "-f", "docker-compose.yml", "-f", "docker-compose.job-imdb.yml")
-
-function Invoke-DockerCompose {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
-    $dockerArgs = @($compose + $Arguments)
-    & docker @dockerArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "docker compose $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
-    }
-}
-
-function Get-ComposeProjectName {
-    if (-not [string]::IsNullOrWhiteSpace($env:COMPOSE_PROJECT_NAME)) {
-        return $env:COMPOSE_PROJECT_NAME
-    }
-    return ((Split-Path -Leaf (Get-Location)).ToLowerInvariant() -replace '[^a-z0-9_-]', '')
-}
-
-function Reset-ComposeMetadataDataVolume {
-    $projectName = Get-ComposeProjectName
-    $volumeName = "${projectName}_metadata-db-data"
-    $existing = docker volume ls --quiet --filter "name=^$volumeName$"
-    if (-not [string]::IsNullOrWhiteSpace($existing)) {
-        docker volume rm $volumeName | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "docker volume rm $volumeName failed with exit code $LASTEXITCODE."
-        }
-    }
-}
 
 Push-Location -LiteralPath $repositoryRoot
 try {
     Invoke-DockerCompose build
     Invoke-DockerCompose down --remove-orphans
-    Reset-ComposeMetadataDataVolume
+    Reset-ComposeDataVolumes -MetadataOnly
 
     Invoke-DockerCompose up -d --wait target-db metadata-db
 
     # Reuse a seeded IMDB target database when all 21 tables are present.
-    $tableCountSql = "SELECT count(1) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('aka_name','aka_title','cast_info','char_name','comp_cast_type','company_name','company_type','complete_cast','info_type','keyword','kind_type','link_type','movie_companies','movie_info','movie_info_idx','movie_keyword','movie_link','name','person_info','role_type','title')"
-    $dockerArgs = @($compose + @("exec", "-T", "target-db", "psql", "-U", "postgres", "-d", "tpch", "-Atc", $tableCountSql))
-    $seededTables = [int]((& docker @dockerArgs | Out-String).Trim())
-    if ($seededTables -eq 21) {
-        Write-Host "Reusing seeded JOB/IMDB target database; skipping CSV load."
-        $env:JOB_IMDB_SKIP_TARGET_LOAD = "true"
-    }
-    elseif ($seededTables -ne 0) {
-        throw "Target database contains $seededTables of 21 JOB/IMDB tables; refusing to proceed. Re-seed via a clean JOB run first."
-    }
+    if (Test-JobTargetSeeded) { $env:JOB_IMDB_SKIP_TARGET_LOAD = "true" }
 
     Invoke-DockerCompose run --rm data-loader
     Invoke-DockerCompose up -d --wait rewrite-service
@@ -188,14 +104,14 @@ try {
         sample_size = $sample.Count
         never_measured_validated_count = $neverMeasured.Count
         measurement_policy = "fixed_literal_repeated_measurement"
-        pairs_per_candidate = 30
+        pairs_per_candidate = $promotion.pairs
         promotion_disabled = $true
         model = $null
         workload_snapshot_path = "workload-snapshot"
     }
     $runManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $exportDirectory "manifest.json") -Encoding UTF8
 
-    & (Join-Path $PSScriptRoot "lib\analyze-results.ps1") -InputDirectory $exportDirectory -Alpha 0.05 -ImprovementThresholdPct 2.0
+    & (Join-Path $scriptLib "analyze-results.ps1") -InputDirectory $exportDirectory -Alpha $promotion.alpha -ImprovementThresholdPct $promotion.min_improvement_pct
     if ($LASTEXITCODE -ne 0) {
         throw "Forgone-sample post-hoc analysis failed with exit code $LASTEXITCODE."
     }
@@ -217,8 +133,8 @@ try {
     }
     $summaryText = "Forgone-improvement sample (run $runId): of $($neverMeasured.Count) validated candidates left unmeasured " +
         "by run $SourceRunId, a seeded random sample of $($measured.Count) (seed $Seed) was measured with the standard " +
-        "30-pair search-phase methodology. $($satisfying.Count) of $($measured.Count) sampled candidates satisfied both the " +
-        "effect (>= 2%) and test (alpha = 0.05) constraints; the remainder were neutral or negative. No candidate was " +
+        "$($promotion.pairs)-pair search-phase methodology. $($satisfying.Count) of $($measured.Count) sampled candidates satisfied both the " +
+        "effect (>= $($promotion.min_improvement_pct)%) and test (alpha = $($promotion.alpha)) constraints; the remainder were neutral or negative. No candidate was " +
         "activated; this is measurement-only evidence for the false-negative-mass question (review item C12)."
     [System.IO.File]::WriteAllText((Join-Path $exportDirectory "forgone_sample_summary.md"), ("# Forgone-Improvement Sample Summary`n`n" + $summaryText + "`n"), (New-Object System.Text.UTF8Encoding $false))
     Write-Host $summaryText
@@ -234,7 +150,7 @@ finally {
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "docker compose down failed with exit code $LASTEXITCODE."
     }
-    Reset-ComposeMetadataDataVolume
+    Reset-ComposeDataVolumes -MetadataOnly
     foreach ($name in @("JOB_IMDB_RUNNER_MODE", "JOB_IMDB_RECORDED_CANDIDATES_FILE")) {
         [System.Environment]::SetEnvironmentVariable($name, $null)
     }
