@@ -64,15 +64,19 @@ def build_single_candidate_prompt(
         "Return only a semantically equivalent rewritten SQL SELECT query. "
         "Use the same parameter placeholders."
     )
-    prompt_hash = hashlib.sha256(
-        f"{PROMPT_TEMPLATE_VERSION}\n{system_prompt}\n{user_prompt}".encode()
-    ).hexdigest()
+    prompt_hash = prompt_digest(system_prompt, user_prompt)
     return PromptBundle(
         system_prompt=system_prompt,
         user_prompt=user_prompt,
         prompt_version=PROMPT_TEMPLATE_VERSION,
         prompt_hash=prompt_hash,
     )
+
+
+def prompt_digest(system_prompt: str, user_prompt: str) -> str:
+    return hashlib.sha256(
+        f"{PROMPT_TEMPLATE_VERSION}\n{system_prompt}\n{user_prompt}".encode()
+    ).hexdigest()
 
 
 def _schema_context_text(schema_context: dict[str, Any]) -> str:

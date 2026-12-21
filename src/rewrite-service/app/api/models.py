@@ -82,6 +82,8 @@ class RejectedCandidate(BaseModel):
 
 class ModelRuntime(BaseModel):
     llm_enabled: bool
+    capture_recorded: bool = False
+    requested_name: str | None = None
     name: str | None = None
     digest: str | None = None
     runtime_version: str | None = None

@@ -38,6 +38,12 @@ internal sealed class ModelRuntimeDto
     [JsonPropertyName("llm_enabled")]
     public bool LlmEnabled { get; init; }
 
+    [JsonPropertyName("capture_recorded")]
+    public bool CaptureRecorded { get; init; }
+
+    [JsonPropertyName("requested_name")]
+    public string? RequestedName { get; init; }
+
     [JsonPropertyName("name")]
     public string? Name { get; init; }
 

@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.300 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props QueryOptimizer.sln ./
@@ -11,7 +11,7 @@ RUN dotnet publish src/QueryOptimizer.WorkloadRunner/QueryOptimizer.WorkloadRunn
     --output /app/publish \
     --no-restore
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.7
+FROM mcr.microsoft.com/dotnet/runtime:10.0.16
 
 WORKDIR /app
 COPY --from=build /app/publish .

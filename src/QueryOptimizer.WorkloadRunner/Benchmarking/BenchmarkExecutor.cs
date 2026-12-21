@@ -534,7 +534,7 @@ internal sealed partial class ControlledWorkloadRunner
         return baselineMs <= 0 ? 0 : (baselineMs - candidateMs) / baselineMs * 100.0;
     }
 
-    private static object CreateContainerLimits(string optimizerProfile, bool enableLlm)
+    private static object CreateContainerLimits(string optimizerProfile, bool enableLlm, string provider)
     {
         static object Limit(string cpus, string memory) => new
         {
@@ -552,8 +552,8 @@ internal sealed partial class ControlledWorkloadRunner
             data_loader = Limit("4.00", "4g"),
             rewrite_service = Limit("2.00", "1g"),
             workload_runner = Limit("2.00", "1g"),
-            ollama = enableLlm ? Limit("16.00", "40g") : notApplicable,
-            tpch_generator = isTpch ? Limit("4.00", "4g") : notApplicable
+            ollama = enableLlm && provider == "ollama" ? Limit("16.00", "40g") : notApplicable,
+            tpch_generator = isTpch ? Limit("4.00", Environment.GetEnvironmentVariable("TPCH_GENERATOR_MEMORY") ?? "4g") : notApplicable
         };
     }
 

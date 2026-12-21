@@ -46,10 +46,10 @@ See [Implementation and Experiment Specification](specs/02-implementation-and-ex
 
 - Windows PowerShell
 - Docker and Docker Compose
-- .NET SDK `10.0.300`
+- .NET SDK `10.0.405`
 - Python `3.14`
 - `uv`
-- Ollama-compatible local model runtime through Docker
+- Ollama for the reference scripts. The rewrite service also supports oMLX.
 - Sufficient disk space for generated databases, workload files, model layers, and result artifacts
 
 ## Model Selection and VRAM
@@ -83,7 +83,7 @@ Prepare the optional JOB/IMDB resources before running the JOB/IMDB corpus:
 
 ## Fast Check
 
-Run the lightweight local verification entry point:
+Run lint, type checks, service tests, runner tests and script syntax checks. The offline checks require no database or model. The optional PostgreSQL integration tests use `GATE_TEST_DSN` or a local test database and are skipped if unavailable.
 
 ```powershell
 .\scripts\run-fast-check.ps1
@@ -107,6 +107,8 @@ Run all main corpora sequentially:
 
 ## Candidate Lifecycle: Drift Monitoring, Budgeted Selection, and Forgone-Improvement Sampling
 
+See the [reproduction guide](scripts/reproduction/README.md) for historical commands, source archives and optional DuckDB checks. The [versioned profile](config/reproduction.json) records the source run IDs and analysis settings.
+
 These runs extend the candidate lifecycle beyond a single activation decision. They add a
 post-activation monitoring stage that can detect regression and demote an active candidate, a
 selection step that chooses among several measured candidates instead of confirming one, and a
@@ -126,7 +128,7 @@ configured data and parameters.
   regression for the monitor to catch.
 
   ```powershell
-  .\scripts\run-drift-experiment.ps1 -DriftScenario m
+  .\scripts\reproduction\drift\run-drift-experiment.ps1 -DriftScenario m
   ```
 
 - **Choosing among several measured candidates (measurement budget > 1).** By default a single
@@ -136,7 +138,7 @@ configured data and parameters.
   explicit selection (argmax) rather than feasibility confirmation of one candidate.
 
   ```powershell
-  .\scripts\run-budget2-experiment.ps1 -Model qwen3.6:35b-a3b-q4_K_M
+  .\scripts\reproduction\budget\run-budget2-experiment.ps1 -Model qwen3.6:35b-a3b-q4_K_M
   ```
 
 - **Measuring candidates that were validated but never benchmarked.** A seeded random sample of
@@ -145,7 +147,7 @@ configured data and parameters.
   by measuring only a subset of validated candidates.
 
   ```powershell
-  .\scripts\run-forgone-sample.ps1
+  .\scripts\reproduction\budget\run-forgone-sample.ps1
   ```
 
 The statistical-analysis configuration shared by these runs (bootstrap variant, resample count,
@@ -154,7 +156,7 @@ seed, and activation thresholds) is documented in
 
 ## Results and Artifacts
 
-- Main runs create machine-readable exports under `experiment-runs/<corpus>/<run-id>/`.
+- Main runs create machine-readable exports under `experiment-runs/<corpus>-evaluation/<run-id>/`.
 - Raw run-data bundles are written to `experiment-artifacts/` as flat run-id-prefixed files:
   - `<run-id>-raw-run-data.zip`
   - `<run-id>-SHA256SUMS.txt`
@@ -181,7 +183,8 @@ Unless otherwise stated, the source code in this repository is licensed under th
 - `specs/`: reader-facing research, requirements, implementation, and future-work specifications
 - `src/QueryOptimizer.WorkloadRunner/`: .NET workload runner and coordinator
 - `src/rewrite-service/`: FastAPI SQL parsing, rewrite generation, validation, and equivalence service
-- `scripts/`: public verification/main-run entry points plus private helpers under `scripts/lib/`
+- `scripts/`: verification and main-run commands, shared helpers in `lib/` and optional historical workflows in `reproduction/`
+- `config/`: versioned reproduction settings
 - `tpch-generator/`: local generation of TPC-H, parameterized TPC-H, custom real-world, drift, and JOB/IMDB workload artifacts
 - `docs/`: supplementary configuration and verification notes (statistical-analysis configuration, allocation-rule verification)
 - `experiment-results/`: curated human-readable result interpretation added after runs

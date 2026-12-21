@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "runs": {
+    "job_imdb_mixed": "job-imdb-mixed-20260523-101959",
+    "job_imdb_budget2": "job-imdb-budget2-20260612-223257",
+    "real_world_mixed": "real-world-sf1-mixed-20260524-214617",
+    "drift": "drift-rules-m-20260612-221215"
+  },
+  "promotion": {
+    "pairs": 30,
+    "alpha": 0.05,
+    "min_improvement_pct": 2.0,
+    "max_candidate_cv": 0.3
+  },
+  "analysis": {
+    "join_collapse_limit": 8,
+    "cusum_seed": 20260614,
+    "arl1_reps": 200000,
+    "arl0_reps": 1000,
+    "arl0_max_length": 20000,
+    "arl1_max_length": 1000
+  }
+}

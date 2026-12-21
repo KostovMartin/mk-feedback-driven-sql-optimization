@@ -16,3 +16,8 @@ prometheus-data/
 grafana-data/
 results/
 experiment-runs/
+.test-output/
+benchmark-data/
+experiment-artifacts/
+.remote-data/
+*.local

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass
 
@@ -10,8 +11,9 @@ from app.api.models import (
     RejectedCandidate,
 )
 from app.config import settings
-from app.llm.client import ModelClient, ModelResponse, OllamaModelClient
+from app.llm.client import ModelClient, ModelResponse, model_client, omlx_replay
 from app.llm.prompt_builder import build_single_candidate_prompt
+from app.llm.recording import recorded_response
 from app.llm.response_parser import parse_model_response
 from app.parser.sql_parser import canonical_hash
 from app.rules.engine import build_candidate_response
@@ -33,10 +35,18 @@ def apply_llm_candidates(
     client: ModelClient | None = None,
 ) -> LlmGenerationResult:
     started = time.perf_counter()
-    provider = request.config.model_provider.lower()
+    provider = (
+        request.config.model_provider
+        if "model_provider" in request.config.model_fields_set
+        else settings.model_provider
+    ).lower()
+    if omlx_replay(settings.model_provider) and provider != "omlx":
+        raise ValueError("Cannot switch providers during oMLX replay")
     model_name = request.config.model_name.strip()
 
     if not model_name:
+        if provider == "omlx":
+            raise ValueError("Missing oMLX model name")
         elapsed_ms = (time.perf_counter() - started) * 1000
         return LlmGenerationResult(
             candidates=[],
@@ -53,10 +63,9 @@ def apply_llm_candidates(
             elapsed_ms=elapsed_ms,
         )
 
-    if provider != "ollama":
+    if provider not in {"ollama", "omlx"}:
         return _unsupported_provider_result(provider, model_name, started)
 
-    model_client = client or OllamaModelClient(ollama_url)
     prompt = build_single_candidate_prompt(
         normalized_sql=request.normalized_sql,
         schema_context=request.schema_context,
@@ -64,15 +73,35 @@ def apply_llm_candidates(
         dialect="DuckDB" if settings.target_engine == "duckdb" else "PostgreSQL",
     )
 
-    try:
-        response = model_client.generate(
+    def generate() -> ModelResponse:
+        active_client = client or model_client(provider, ollama_url)
+        return active_client.generate(
             model=model_name,
             system_prompt=prompt.system_prompt,
             user_prompt=prompt.user_prompt,
             temperature=request.config.temperature,
             timeout_seconds=request.config.timeout_seconds,
         )
+
+    captured = False
+    try:
+        if provider == "omlx":
+            response, generation_hash = recorded_response(
+                model=model_name,
+                sql=request.normalized_sql,
+                temperature=request.config.temperature,
+                version=prompt.prompt_version,
+                prompt_hash=prompt.prompt_hash,
+                generate=generate,
+            )
+            # The capture has been persisted or a compatible record was resumed.
+            captured = os.environ.get("OMLX_MODE") in {"capture", "resume"}
+        else:
+            response, generation_hash = generate(), prompt.prompt_hash
     except Exception as exc:
+        if provider == "omlx":
+            # Never score an unavailable model or a missing replay as NO_OPTIMIZATION.
+            raise
         elapsed_ms = (time.perf_counter() - started) * 1000
         return LlmGenerationResult(
             candidates=[],
@@ -112,7 +141,7 @@ def apply_llm_candidates(
                 request.normalized_sql,
                 candidate_sql,
                 source_type="llm",
-                source_detail=f"llm:ollama:{response.model_name}:candidate-{index}",
+                source_detail=f"llm:{provider}:{response.model_name}:candidate-{index}",
                 applied_rules=[],
             )
         except Exception:
@@ -127,24 +156,18 @@ def apply_llm_candidates(
     return LlmGenerationResult(
         candidates=candidates,
         rejected=rejected,
-        runtime=_runtime_from_response(response, prompt.prompt_version, prompt.prompt_hash),
+        runtime=ModelRuntime(
+            llm_enabled=True,
+            capture_recorded=captured,
+            requested_name=model_name,
+            name=response.model_name,
+            digest=response.model_digest,
+            runtime_version=response.runtime_version,
+            prompt_template_version=prompt.prompt_version,
+            prompt_hash=generation_hash,
+        ),
         raw_candidates=len(sql_candidates) + len(parsed_response.rejected),
         elapsed_ms=elapsed_ms,
-    )
-
-
-def _runtime_from_response(
-    response: ModelResponse,
-    prompt_version: str,
-    prompt_hash: str,
-) -> ModelRuntime:
-    return ModelRuntime(
-        llm_enabled=True,
-        name=response.model_name,
-        digest=response.model_digest,
-        runtime_version=response.runtime_version,
-        prompt_template_version=prompt_version,
-        prompt_hash=prompt_hash,
     )
 
 

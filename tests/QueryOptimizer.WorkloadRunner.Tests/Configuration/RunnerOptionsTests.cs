@@ -6,6 +6,43 @@ internal static class RunnerOptionsTests
     {
         AcceptsGateRecordedMode();
         RejectsUnknownMode();
+        CaptureOnlyRequiresOmlxGeneration();
+    }
+
+    private static void CaptureOnlyRequiresOmlxGeneration()
+    {
+        WithRequiredEnvironment("controlled", () =>
+        {
+            Environment.SetEnvironmentVariable("OMLX_CAPTURE_ONLY", "true");
+            Environment.SetEnvironmentVariable("MODEL_PROVIDER", "oMLX");
+            var options = RunnerOptions.FromEnvironment();
+            TestAssert.Equal("omlx", options.ModelProvider);
+            TestAssert.True(options.CaptureOnly, "A mixed-case provider must not bypass capture-only mode.");
+
+            foreach (var (key, value) in new[]
+            {
+                ("ENABLE_LLM", "false"), ("MODEL_PROVIDER", "ollama"), ("DEFAULT_MODEL", " "),
+                ("RUNNER_MODE", "measure-recorded"), ("SEEDED_CANDIDATES_FILE", "seed.json")
+            })
+            {
+                var old = Environment.GetEnvironmentVariable(key);
+                try
+                {
+                    Environment.SetEnvironmentVariable(key, value);
+                    RunnerOptions.FromEnvironment();
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(key, old);
+                }
+
+                throw new InvalidOperationException($"Unexpected capture configuration for {key}.");
+            }
+        });
     }
 
     private static void AcceptsGateRecordedMode()
@@ -43,6 +80,11 @@ internal static class RunnerOptionsTests
             ["TARGET_DB_CONNECTION"] = "Host=localhost;Database=tpch",
             ["METADATA_DB_CONNECTION"] = "Host=localhost;Database=optimizer",
             ["WORKLOAD_MANIFEST_FILE"] = "/app/tpch/real-world/recorded-candidates.json",
+            ["ENABLE_LLM"] = "true",
+            ["DEFAULT_MODEL"] = "test",
+            ["MODEL_PROVIDER"] = "ollama",
+            ["OMLX_CAPTURE_ONLY"] = "false",
+            ["SEEDED_CANDIDATES_FILE"] = null,
             ["RUNNER_MODE"] = runnerMode
         };
 

@@ -129,9 +129,9 @@ rather than guessing. These remain covered by the empirical check.
 ## Reproduce
 
 ```
-.\scripts\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 7
-.\scripts\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 13
-.\scripts\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 23
+.\scripts\reproduction\formal-gate\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 7
+.\scripts\reproduction\formal-gate\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 13
+.\scripts\reproduction\formal-gate\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 23
 ```
 
 Each run writes per-candidate verdicts to the `formal_equivalence_checks` table, exported as

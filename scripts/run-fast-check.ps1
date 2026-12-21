@@ -19,71 +19,50 @@ function Invoke-Native {
     }
 }
 
-function Test-PowerShellSyntax {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string] $Path
-    )
-
-    if (Test-Path -LiteralPath $Path) {
-        Write-Host ">> PowerShell syntax check $Path"
-        $null = [scriptblock]::Create((Get-Content -Raw -LiteralPath $Path))
-    } else {
-        Write-Host "Skipping missing PowerShell syntax check $Path"
-    }
-}
-
 Push-Location -LiteralPath $RepoRoot
 try {
-    $RuffTargets = @("app")
-    if (Test-Path -LiteralPath "src\rewrite-service\tests") {
-        $RuffTargets += "tests"
+    # Parse every helper and optional reproduction command without executing any of them.
+    $scripts = Get-ChildItem -LiteralPath $PSScriptRoot -File -Recurse |
+        Where-Object { $_.Extension -in @(".ps1", ".psm1") }
+    foreach ($script in $scripts) {
+        $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            $script.FullName, [ref]$null, [ref]$errors
+        )
+        if ($errors) { throw "Syntax error in $($script.FullName): $($errors -join ' ')" }
     }
+    Write-Host "Parsed $($scripts.Count) PowerShell files."
+    $pythonFiles = @(Get-ChildItem -LiteralPath "tpch-generator", "scripts\reproduction" -File -Recurse -Filter "*.py" |
+        Select-Object -ExpandProperty FullName)
+    Invoke-Native python -m py_compile @pythonFiles
 
-    Invoke-Native uv --directory src\rewrite-service run ruff check @RuffTargets
-    Invoke-Native uv --directory src\rewrite-service run mypy app
-    if (Test-Path -LiteralPath "src\rewrite-service\tests") {
-        Invoke-Native uv --directory src\rewrite-service run pytest
+    # A pip install can provide the uv module without adding its launcher to PATH.
+    $uv = if (Get-Command uv -CommandType Application -ErrorAction SilentlyContinue) {
+        @("uv")
     } else {
-        Write-Host "Skipping rewrite-service pytest; src\rewrite-service\tests is not present."
+        @("python", "-m", "uv")
+    }
+    $uv += @("--directory", "src\rewrite-service", "run", "--locked")
+    Invoke-Native @uv ruff check app tests
+    Invoke-Native @uv mypy app
+    # Keep temporary test fixtures inside the ignored workspace on shared Windows hosts.
+    $previousTempRoot = $env:PYTEST_DEBUG_TEMPROOT
+    try {
+        if (-not $previousTempRoot) {
+            $testOutput = Join-Path $RepoRoot ".test-output"
+            $env:PYTEST_DEBUG_TEMPROOT = (New-Item -ItemType Directory -Force -Path $testOutput).FullName
+        }
+        Invoke-Native @uv pytest
+    } finally {
+        $env:PYTEST_DEBUG_TEMPROOT = $previousTempRoot
     }
 
-    Invoke-Native dotnet restore src\QueryOptimizer.WorkloadRunner\QueryOptimizer.WorkloadRunner.csproj
-    Invoke-Native dotnet build src\QueryOptimizer.WorkloadRunner\QueryOptimizer.WorkloadRunner.csproj --no-restore
-
-    $RunnerTestProject = "tests\QueryOptimizer.WorkloadRunner.Tests\QueryOptimizer.WorkloadRunner.Tests.csproj"
-    if (Test-Path -LiteralPath $RunnerTestProject) {
-        Invoke-Native dotnet restore $RunnerTestProject
-        Invoke-Native dotnet run --project $RunnerTestProject --no-restore
-    } else {
-        Write-Host "Skipping workload-runner tests; $RunnerTestProject is not present."
-    }
-
-    Invoke-Native python -m py_compile tpch-generator\generate-duckdb-tpch.py tpch-generator\tpch_parameterized_workload.py tpch-generator\real_world_workload.py tpch-generator\job_imdb_workload.py tpch-generator\drift_workload.py
-
-    $PowerShellScripts = @(
-        "scripts\run-fast-check.ps1",
-        "scripts\run-main-run.ps1",
-        "scripts\run-drift-experiment.ps1",
-        "scripts\run-budget2-experiment.ps1",
-        "scripts\run-forgone-sample.ps1",
-        "scripts\run-formal-gate-experiment.ps1",
-        "scripts\lib\ExperimentRun.psm1",
-        "scripts\lib\analyze-results.ps1",
-        "scripts\lib\export-monitoring-window.ps1",
-        "scripts\lib\monitoring-functions.ps1",
-        "scripts\lib\prepare-job-imdb-resources.ps1",
-        "scripts\lib\prepare-job-imdb-workload.ps1",
-        "scripts\lib\run-drift-evaluation.ps1",
-        "scripts\lib\run-job-imdb-evaluation.ps1",
-        "scripts\lib\run-real-world-evaluation.ps1",
-        "scripts\lib\run-tpch-evaluation.ps1"
-    )
-
-    foreach ($ScriptPath in $PowerShellScripts) {
-        Test-PowerShellSyntax $ScriptPath
-    }
-
+    $runner = "src\QueryOptimizer.WorkloadRunner\QueryOptimizer.WorkloadRunner.csproj"
+    $tests = "tests\QueryOptimizer.WorkloadRunner.Tests\QueryOptimizer.WorkloadRunner.Tests.csproj"
+    Invoke-Native dotnet restore $runner
+    Invoke-Native dotnet build $runner --no-restore
+    Invoke-Native dotnet restore $tests
+    Invoke-Native dotnet run --project $tests --no-restore
     Write-Host "Fast check completed."
 } finally {
     Pop-Location

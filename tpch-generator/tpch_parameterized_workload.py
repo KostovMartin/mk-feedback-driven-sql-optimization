@@ -94,8 +94,8 @@ def write_parameterized_workload(scale_root: Path, *, scale_factor: str, seed: i
 
     for spec in all_specs:
         (query_dir / spec.file_name).write_text(spec.sql.strip() + "\n", encoding="utf-8", newline="\n")
-        search_params = _parameter_sets(spec, "search", SEARCH_PARAMETER_COUNT, rng)
-        held_out_params = _parameter_sets(spec, "held-out", HELD_OUT_PARAMETER_COUNT, rng)
+        search_params = _parameter_sets(spec, "search", SEARCH_PARAMETER_COUNT, rng, scale_factor=scale_factor)
+        held_out_params = _parameter_sets(spec, "held-out", HELD_OUT_PARAMETER_COUNT, rng, scale_factor=scale_factor)
         search_file = f"q{spec.query_nr:02}_search_params.json"
         held_out_file = f"q{spec.query_nr:02}_held_out_params.json"
         _write_json(parameter_dir / search_file, search_params)
@@ -110,6 +110,29 @@ def write_parameterized_workload(scale_root: Path, *, scale_factor: str, seed: i
     _write_json(scale_root / RULE_MANIFEST, search_manifest)
     _write_json(scale_root / LLM_MANIFEST, llm_manifest)
     _write_json(scale_root / MIXED_MANIFEST, mixed_manifest)
+
+
+def _q11_fraction(scale_factor: str) -> float:
+    return 0.0001 / float(scale_factor)
+
+
+def require_current_q11(scale_root: Path, scale_factor: str) -> None:
+    """Refuse stale cached fractions without replacing a preloaded target database."""
+    fraction = _q11_fraction(scale_factor)
+    for phase, count in (("search", SEARCH_PARAMETER_COUNT), ("held_out", HELD_OUT_PARAMETER_COUNT)):
+        path = scale_root / PARAMETER_DIR / f"q11_{phase}_params.json"
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(rows, list) or len(rows) != count or any(
+            not isinstance(row, dict)
+            or not isinstance(row.get("parameters"), list)
+            or len(row["parameters"]) != 2
+            or row["parameters"][1] != {"position": "$2", "type": "numeric", "value": fraction}
+            for row in rows
+        ):
+            raise ValueError(
+                f"Invalid cached Q11 parameters in {path}. Expected fraction {fraction} "
+                f"at SF{scale_factor}. Regenerate the workload before reuse."
+            )
 
 
 def parameterized_artifact_paths(scale_root: Path) -> list[Path]:
@@ -146,7 +169,7 @@ def _manifest_entry(
         "workload_label": spec.label,
         "workload_description": (
             f"TPC-H Q{spec.query_nr} parameterized PostgreSQL workload at scale factor "
-            f"{scale_factor}; search and held-out parameter sets are deterministic and disjoint."
+            f"{scale_factor}. Search and held-out IDs are distinct. Parameter values may recur across phases."
         ),
     }
 
@@ -156,6 +179,8 @@ def _parameter_sets(
     phase: str,
     count: int,
     rng: random.Random,
+    *,
+    scale_factor: str = "1",
 ) -> list[dict[str, Any]]:
     return [
         {
@@ -166,7 +191,7 @@ def _parameter_sets(
                     "type": parameter.type,
                     "value": parameter.value,
                 }
-                for parameter in _vary_parameters(spec.query_nr, rng)
+                for parameter in _vary_parameters(spec.query_nr, rng, scale_factor=scale_factor)
             ],
         }
         for index in range(1, count + 1)
@@ -178,7 +203,7 @@ def _query_spec(query_nr: int, rng: random.Random) -> QuerySpec:
     return QuerySpec(query_nr=query_nr, sql=sql, parameters=_vary_parameters(query_nr, rng))
 
 
-def _vary_parameters(query_nr: int, rng: random.Random) -> list[ParameterValue]:
+def _vary_parameters(query_nr: int, rng: random.Random, *, scale_factor: str = "1") -> list[ParameterValue]:
     match query_nr:
         case 1:
             return [_p(1, "date", _date_between(rng, date(1998, 8, 1), date(1998, 12, 1)))]
@@ -202,7 +227,7 @@ def _vary_parameters(query_nr: int, rng: random.Random) -> list[ParameterValue]:
         case 10:
             return [_p(1, "date", _quarter_start(rng))]
         case 11:
-            return [_p(1, "text", rng.choice(NATIONS)), _p(2, "numeric", 0.0001)]
+            return [_p(1, "text", rng.choice(NATIONS)), _p(2, "numeric", _q11_fraction(scale_factor))]
         case 12:
             first, second = _two_distinct(rng, SHIP_MODES)
             return [_p(1, "text", first), _p(2, "text", second), _p(3, "date", _year_start(rng, 1993, 1997))]

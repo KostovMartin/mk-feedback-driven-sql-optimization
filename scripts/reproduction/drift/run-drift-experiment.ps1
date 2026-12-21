@@ -15,16 +15,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Import-Module (Join-Path $PSScriptRoot "lib\ExperimentRun.psm1") -Force
+. (Join-Path $PSScriptRoot "..\common.ps1")
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $prefix = if ($PilotMode) { "drift-pilot" } else { "drift-rules" }
 $runId = "$prefix-$DriftScenario-$stamp"
-$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 
 Push-Location -LiteralPath $repositoryRoot
 try {
-    & (Join-Path $PSScriptRoot "lib\run-drift-evaluation.ps1") `
+    & (Join-Path $PSScriptRoot "run-drift-evaluation.ps1") `
         -DriftScenario $DriftScenario `
         -ScaleFactor $ScaleFactor `
         -RunId $runId `

@@ -47,5 +47,5 @@ discussion in the cross-run summary.
 ## Reproduce
 
 ```
-.\scripts\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 23
+.\scripts\reproduction\formal-gate\run-formal-gate-experiment.ps1 -SourceRunId real-world-sf1-mixed-20260524-214617 -InstanceBudget 12 -Seed 23
 ```

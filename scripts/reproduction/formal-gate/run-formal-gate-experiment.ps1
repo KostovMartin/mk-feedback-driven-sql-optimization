@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
-    [string] $SourceRunId = "real-world-sf1-mixed-20260524-214617",
+    [string] $SourceRunId,
     [int] $InstanceBudget = 12,
     [int] $Seed = 7
 )
 
 $ErrorActionPreference = "Stop"
 
-Import-Module (Join-Path $PSScriptRoot "lib\ExperimentRun.psm1") -Force
+. (Join-Path $PSScriptRoot "..\common.ps1")
 
-$repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$SourceRunId = Get-RecordedRunId $SourceRunId $reproduction.runs.real_world_mixed
 $sourceRun = Join-Path $repositoryRoot "experiment-runs\real-world-evaluation\$SourceRunId"
 $candidatesCsv = Join-Path $sourceRun "candidates.csv"
 $invocationsCsv = Join-Path $sourceRun "invocations.csv"
@@ -121,39 +121,6 @@ $env:TPCH_CAPTURE_EXPLAIN_PLANS = "false"
 
 $compose = @("compose", "-f", "docker-compose.yml", "-f", "docker-compose.tpch.yml")
 
-function Invoke-DockerCompose {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
-    $dockerArgs = @($compose + $Arguments)
-    & docker @dockerArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "docker compose $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
-    }
-}
-
-function Get-ComposeProjectName {
-    if (-not [string]::IsNullOrWhiteSpace($env:COMPOSE_PROJECT_NAME)) {
-        return $env:COMPOSE_PROJECT_NAME
-    }
-    return ((Split-Path -Leaf (Get-Location)).ToLowerInvariant() -replace '[^a-z0-9_-]', '')
-}
-
-function Remove-DockerVolumeIfExists {
-    param([string] $Name)
-    $existing = docker volume ls --quiet --filter "name=^$Name$"
-    if (-not [string]::IsNullOrWhiteSpace($existing)) {
-        docker volume rm $Name | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "docker volume rm $Name failed with exit code $LASTEXITCODE."
-        }
-    }
-}
-
-function Reset-ComposeDataVolumes {
-    $projectName = Get-ComposeProjectName
-    Remove-DockerVolumeIfExists -Name "${projectName}_target-db-data"
-    Remove-DockerVolumeIfExists -Name "${projectName}_metadata-db-data"
-}
-
 Push-Location -LiteralPath $repositoryRoot
 try {
     Invoke-DockerCompose build
@@ -190,7 +157,7 @@ try {
     }
     $runManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $exportDirectory "manifest.json") -Encoding UTF8
 
-    & (Join-Path $PSScriptRoot "lib\analyze-results.ps1") -InputDirectory $exportDirectory -Alpha 0.05 -ImprovementThresholdPct 2.0
+    & (Join-Path $scriptLib "analyze-results.ps1") -InputDirectory $exportDirectory -Alpha $promotion.alpha -ImprovementThresholdPct $promotion.min_improvement_pct
     if ($LASTEXITCODE -ne 0) {
         throw "Formal-gate post-hoc analysis failed with exit code $LASTEXITCODE."
     }

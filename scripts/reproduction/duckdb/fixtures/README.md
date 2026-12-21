@@ -1,6 +1,6 @@
 # DuckDB equivalence-validation fixtures
 
-These files drive **Phase B** of `scripts/run-duckdb-smoke.ps1` — the part of the core loop the
+These files drive **Phase B** of `scripts/reproduction/duckdb/run-duckdb-smoke.ps1` — the part of the core loop the
 stock rule corpus cannot reach. The canonical parameterized TPC-H queries trigger no rewrite
 rules on *any* engine, so to exercise the equivalence path we inject hand-written, guaranteed
 semantically-equivalent rewrites and let the runner validate + benchmark them on the DuckDB target.

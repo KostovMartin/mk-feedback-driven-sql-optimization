@@ -18,6 +18,7 @@ internal sealed record RunnerOptions(
     int MaxLlmCandidates,
     int ModelTimeoutSeconds,
     bool EnableLlm,
+    bool CaptureOnly,
     bool EnableRules,
     int EquivalenceTimeoutMs,
     int EquivalenceMaxRowsFullCompare,
@@ -64,6 +65,15 @@ internal sealed record RunnerOptions(
             throw new InvalidOperationException("DEFAULT_MODEL must be supplied when ENABLE_LLM is true.");
         }
 
+        var provider = (Environment.GetEnvironmentVariable("MODEL_PROVIDER") ?? "ollama").Trim().ToLowerInvariant();
+        var mode = NormalizeRunnerMode(Environment.GetEnvironmentVariable("RUNNER_MODE") ?? "controlled");
+        var seeded = Environment.GetEnvironmentVariable("SEEDED_CANDIDATES_FILE") ?? string.Empty;
+        var captureOnly = ParseBool("OMLX_CAPTURE_ONLY", false);
+        if (captureOnly && (provider != "omlx" || !enableLlm || mode != "controlled" || !string.IsNullOrWhiteSpace(seeded)))
+        {
+            throw new InvalidOperationException("OMLX_CAPTURE_ONLY requires controlled oMLX generation with ENABLE_LLM and no seeded candidates.");
+        }
+
         return new RunnerOptions(
             Required("TARGET_DB_CONNECTION"),
             Required("METADATA_DB_CONNECTION"),
@@ -75,11 +85,12 @@ internal sealed record RunnerOptions(
             Environment.GetEnvironmentVariable("EXPERIMENT_RUN_ID") ?? "local-run",
             SplitCsv("ALLOWED_RULE_FAMILIES", ["A", "B", "C", "D", "E"]),
             defaultModel.Trim(),
-            Environment.GetEnvironmentVariable("MODEL_PROVIDER") ?? "ollama",
+            provider,
             ParseDouble("TEMPERATURE", 0.7),
             ParseInt("MAX_LLM_CANDIDATES", 0),
             ParseInt("MODEL_TIMEOUT_SECONDS", 30),
             enableLlm,
+            captureOnly,
             ParseBool("ENABLE_RULES", true),
             ParseInt("EQUIVALENCE_TIMEOUT_MS", 60000),
             ParseInt("EQUIVALENCE_MAX_ROWS_FULL_COMPARE", 100000),
@@ -98,14 +109,14 @@ internal sealed record RunnerOptions(
             ParseInt("BACKGROUND_OPTIMIZER_ROUNDS", 1),
             ParseInt("BACKGROUND_OPTIMIZER_PARAMETER_LIMIT", 5),
             Environment.GetEnvironmentVariable("OPTIMIZER_PROFILE") ?? "controlled",
-            NormalizeRunnerMode(Environment.GetEnvironmentVariable("RUNNER_MODE") ?? "controlled"),
+            mode,
             ParseDouble("MONITORING_K_PCT", 1.0),
             ParseDouble("MONITORING_H_PCT", 4.0),
             ParseInt("MONITORING_BATCH_PAIRS", 30),
             ParseInt("MONITORING_TAU_EXECUTIONS", 10),
             ParseInt("MEASUREMENT_BUDGET_PER_TEMPLATE", 1),
             Environment.GetEnvironmentVariable("RECORDED_CANDIDATES_FILE") ?? string.Empty,
-            Environment.GetEnvironmentVariable("SEEDED_CANDIDATES_FILE") ?? string.Empty,
+            seeded,
             ParseBool("ADVERSARIAL_GATE_ENABLED", false),
             ParseInt("ADVERSARIAL_GATE_INSTANCE_BUDGET", 12),
             ParseInt("ADVERSARIAL_GATE_SEED", 7),

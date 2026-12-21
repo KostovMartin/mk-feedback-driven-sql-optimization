@@ -20,13 +20,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-. (Join-Path $PSScriptRoot "monitoring-functions.ps1")
+. (Join-Path $PSScriptRoot "..\common.ps1")
+. (Join-Path $scriptLib "monitoring-functions.ps1")
 
 if ($GpuMonitoring -and -not $Monitoring) {
     throw "-GpuMonitoring requires -Monitoring."
 }
 if ($DriftAfterBatch -lt 1 -or $DriftAfterBatch -ge $HorizonBatches) {
     throw "-DriftAfterBatch must be >= 1 and < -HorizonBatches."
+}
+
+if ($RunId) {
+    $RunId = Get-RecordedRunId -RunId $RunId
 }
 
 if ([string]::IsNullOrWhiteSpace($env:DOCKER_CONFIG)) {
@@ -119,18 +124,18 @@ $env:TPCH_MAX_LLM_CANDIDATES = "0"
 # per measurement keeps the paired-reward variance under the 0.3 stability guard without
 # touching the pinned server config or the activation thresholds (theta/alpha/n_min).
 $env:TPCH_BENCHMARK_ITERATIONS = [string]$BenchmarkIterations
-$env:TPCH_MIN_PROMOTION_PAIRS = "30"
+$env:TPCH_MIN_PROMOTION_PAIRS = [string]$promotion.pairs
 $env:TPCH_VALIDATION_PARAMETER_SET_LIMIT = "3"
 $env:TPCH_CAPTURE_EXPLAIN_PLANS = "true"
 $env:TPCH_EQUIVALENCE_TIMEOUT_MS = "900000"
 $env:TPCH_EQUIVALENCE_MAX_ROWS_FULL_COMPARE = "1000000"
-$env:TPCH_PROMOTION_ALPHA = "0.05"
-$env:TPCH_PROMOTION_MIN_IMPROVEMENT_PCT = "2.0"
-$env:TPCH_PROMOTION_MAX_CANDIDATE_CV = "0.3"
+$env:TPCH_PROMOTION_ALPHA = [string]$promotion.alpha
+$env:TPCH_PROMOTION_MIN_IMPROVEMENT_PCT = [string]$promotion.min_improvement_pct
+$env:TPCH_PROMOTION_MAX_CANDIDATE_CV = [string]$promotion.max_candidate_cv
 $env:TPCH_BANDIT_STRATEGY = "thompson"
 $env:TPCH_BANDIT_RANDOM_SEED = "12345"
 $env:TPCH_BACKGROUND_OPTIMIZER_ROUNDS = "1"
-$env:TPCH_BACKGROUND_OPTIMIZER_PARAMETER_LIMIT = "30"
+$env:TPCH_BACKGROUND_OPTIMIZER_PARAMETER_LIMIT = [string]$promotion.pairs
 $env:TPCH_MONITORING_K_PCT = [string]$K
 $env:TPCH_MONITORING_H_PCT = [string]$H
 $env:TPCH_MONITORING_BATCH_PAIRS = [string]$BatchPairs
@@ -148,35 +153,6 @@ foreach ($profile in $composeProfiles) {
 $compose += @("-f", "docker-compose.yml", "-f", "docker-compose.tpch.yml")
 if ($Monitoring) {
     $compose += @("-f", "docker-compose.monitoring.yml")
-}
-
-function Invoke-DockerCompose {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]] $Arguments)
-    $dockerArgs = @($compose + $Arguments)
-    & docker @dockerArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "docker compose $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
-    }
-}
-
-function Get-ComposeProjectName {
-    if (-not [string]::IsNullOrWhiteSpace($env:COMPOSE_PROJECT_NAME)) {
-        return $env:COMPOSE_PROJECT_NAME
-    }
-    return ((Split-Path -Leaf (Get-Location)).ToLowerInvariant() -replace '[^a-z0-9_-]', '')
-}
-
-function Reset-ComposeDataVolumes {
-    $projectName = Get-ComposeProjectName
-    foreach ($volumeName in @("${projectName}_target-db-data", "${projectName}_metadata-db-data")) {
-        $existing = docker volume ls --quiet --filter "name=^$volumeName$"
-        if (-not [string]::IsNullOrWhiteSpace($existing)) {
-            docker volume rm $volumeName | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                throw "docker volume rm $volumeName failed with exit code $LASTEXITCODE."
-            }
-        }
-    }
 }
 
 function Invoke-TargetPsql {
@@ -295,7 +271,7 @@ try {
                 index_name = $driftIndexName
                 index_ddl = $driftIndexDdl
                 batch_index = $tick
-                induced_by = "scripts/lib/run-drift-evaluation.ps1"
+                induced_by = "scripts/reproduction/drift/run-drift-evaluation.ps1"
                 timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
             }
             $detailsJson = ($details | ConvertTo-Json -Compress).Replace("'", "''")
@@ -315,7 +291,7 @@ try {
 
     if ($Monitoring) {
         $monitoringEndUtc = (Get-Date).ToUniversalTime()
-        & (Join-Path $PSScriptRoot "export-monitoring-window.ps1") -OutputDirectory $exportDirectory -StartUtc $monitoringStartUtc -EndUtc $monitoringEndUtc -PrometheusBaseUrl $prometheusUrl -ExternalPowerCsv ""
+        & (Join-Path $scriptLib "export-monitoring-window.ps1") -OutputDirectory $exportDirectory -StartUtc $monitoringStartUtc -EndUtc $monitoringEndUtc -PrometheusBaseUrl $prometheusUrl -ExternalPowerCsv ""
         if ($LASTEXITCODE -ne 0) {
             throw "Drift monitoring export failed with exit code $LASTEXITCODE."
         }
@@ -365,7 +341,7 @@ try {
     $runManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $exportDirectory "manifest.json") -Encoding UTF8
 
     if (-not $SkipAnalysis) {
-        & (Join-Path $PSScriptRoot "analyze-results.ps1") -InputDirectory $exportDirectory -Alpha ([double]$env:TPCH_PROMOTION_ALPHA) -ImprovementThresholdPct ([double]$env:TPCH_PROMOTION_MIN_IMPROVEMENT_PCT)
+        & (Join-Path $scriptLib "analyze-results.ps1") -InputDirectory $exportDirectory -Alpha ([double]$env:TPCH_PROMOTION_ALPHA) -ImprovementThresholdPct ([double]$env:TPCH_PROMOTION_MIN_IMPROVEMENT_PCT)
         if ($LASTEXITCODE -ne 0) {
             throw "Drift post-hoc analysis failed with exit code $LASTEXITCODE."
         }

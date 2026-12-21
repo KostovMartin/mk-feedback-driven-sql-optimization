@@ -627,7 +627,7 @@ internal sealed partial class ControlledWorkloadRunner
                         docker_version = options.DockerVersion,
                         docker_compose_version = options.DockerComposeVersion
                     },
-                    container_limits = CreateContainerLimits(options.OptimizerProfile, options.EnableLlm)
+                    container_limits = CreateContainerLimits(options.OptimizerProfile, options.EnableLlm, options.ModelProvider)
                 },
                 JsonOptions)
         });
